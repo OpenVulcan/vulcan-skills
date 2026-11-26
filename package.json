@@ -12,7 +12,6 @@
   "keywords": ["dsh-plugin", "vulcan-skills"],
   "scripts": { "test": "node --test" },
   "dependencies": {
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.3",
     "ajv": "^8.20.0",
     "fflate": "^0.8.2",
     "proper-lockfile": "^4.1.2",

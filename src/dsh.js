@@ -1,13 +1,15 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { watch } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { SkillStore, toolMode } from './store.js'
 import { SkillRuntime } from './runtime.js'
 import { SkillError } from './support.js'
 
 export const name = 'vulcan-skills'
-export const inject = ['skills', 'tools', 'workingDirectory', 'sandbox', 'sandboxPolicy', 'subprocess']
+export const inject = ['skills', 'tools', 'workingDirectory', 'sandbox', 'sandboxPolicy', 'subprocess', 'profileContext']
 const DISPATCHER = 'vulcan_skills_call'
 
 // Map stable package identities to DSH-compatible instruction names.
@@ -15,6 +17,16 @@ const DISPATCHER = 'vulcan_skills_call'
 function guideName(id) {
   const suffix = createHash('sha256').update(id).digest('hex').slice(0, 10)
   return `vs-${id.replaceAll('.', '-').slice(0, 48)}-${suffix}`
+}
+
+// Use the tools package from the DSH installation that owns the running profile.
+// 使用运行 profile 所属 DSH 安装中的工具包。
+async function hostPipeline(installAnchor) {
+  const installation = createRequire(installAnchor)
+  const base = createRequire(installation.resolve('@deepseek-ai/dsh-base/package.json'))
+  const entry = base.resolve('@deepseek-ai/dsh-tools/pipeline')
+  const { ToolExecutionPipeline } = await import(pathToFileURL(entry).href)
+  return ToolExecutionPipeline
 }
 
 // Render ordinary JSON values without coercing the recorded value to text.
@@ -129,7 +141,7 @@ export function apply(ctx) {
         ctx.tools.get(target.name, exec.agent) !== undefined) {
         throw new SkillError('tool_not_found', 'Implicit action is not available in this session.')
       }
-      const Pipeline = await (pipeline ??= import('@deepseek-ai/dsh-tools/pipeline').then(module => module.ToolExecutionPipeline))
+      const Pipeline = await (pipeline ??= hostPipeline(ctx.profileContext.installAnchor))
       const runner = new Pipeline(ctx, { get: candidate => candidate === target.name ? target : undefined })
       const prepare = await runner.prepare({
         callId: randomUUID(), rootCallId: exec.rootCallId, parent: exec.token, agent: exec.agent,
