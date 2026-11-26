@@ -31,6 +31,8 @@ node src/cli.js install ./my-skill-1.2.3.tgz
 
 `registry` 管理默认 npm 源。`install --registry <url>` 只覆盖本次技能包下载，生产依赖继续使用默认源。安装器要求精确版本并校验 Registry 公布的 SHA-512。Node 生产依赖由 pnpm 读取锁文件，Python 生产依赖由 uv 从 PyPI 锁定的 Wheel 安装。
 
+宿主可通过 `SkillStore.install(source, registry, { signal, onProgress })` 订阅安装进度。每个事件包含 `packageName` 和 `phase`，阶段为解析、下载、校验归档、解包、复制本地目录、校验技能和写入目录中的实际经过项。下载事件返回 `receivedBytes` 与 `totalBytes`。分块传输或响应编码使长度不可比较时，`totalBytes` 为 `null`，界面应显示正在下载。收到安装回执后再标记完成。取消未完成的下载不会注册技能。
+
 ## 接入兼容的 DSH profile
 
 在源码目录打包，把生成的本地 `.tgz` 安装到实际使用的 profile。

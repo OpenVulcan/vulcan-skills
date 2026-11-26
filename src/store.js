@@ -45,40 +45,60 @@ export class SkillStore {
     return registry
   }
 
-  // Publish a verified immutable package from a directory, npm tarball, or registry.
-  // 从目录、npm 归档或 Registry 发布已验证的不可变技能包。
-  async install(source, registryOverride) {
+  /**
+   * Publish a verified immutable package and optionally report the actual stage.
+   * 发布已验证的不可变技能包，并可报告实际处理阶段。
+   * @param {string} source Local directory, npm archive, or exact npm locator.
+   * @param {string} [registryOverride] Registry used only for this install.
+   * @param {{signal?: AbortSignal, onProgress?: (event: object) => void}} [options] Cancellation and stage notifications.
+   * @returns {Promise<object>} The committed installed package record.
+   */
+  async install(source, registryOverride, { signal, onProgress } = {}) {
+    signal?.throwIfAborted()
+    const spec = NPM_SPEC.exec(source)
+    const packageName = spec?.[1] ?? path.basename(source)
+    const report = onProgress === undefined ? undefined : event => { onProgress({ packageName, ...event }) }
+    report?.({ phase: 'resolve' })
     await mkdir(this.home, { recursive: true })
     const stage = await mkdtemp(path.join(this.home, '.install-'))
     try {
-      const spec = NPM_SPEC.exec(source)
       let installedFrom
       if (source.startsWith('npm:')) {
         if (!spec || spec[0] !== source || !semver.valid(spec[2]) || !/^[0-9]/.test(spec[2])) {
           throw new SkillError('invalid_source', 'Use npm:<name>@<exact-version> to install from a registry.')
         }
         const registry = registryUrl(registryOverride ?? (await this.state()).registry)
-        const archive = await registryArchive(spec[1], spec[2], registry)
+        const archive = await registryArchive(spec[1], spec[2], registry, signal, report)
+        signal?.throwIfAborted()
+        report?.({ phase: 'extract' })
         await extractTar(archive, stage, 'package')
         installedFrom = { kind: 'npm', name: spec[1], registry: registry.href, version: spec[2] }
       } else {
         const file = await realpath(source)
         const info = await stat(file)
+        signal?.throwIfAborted()
         if (info.isDirectory()) {
+          report?.({ phase: 'copy' })
           const sourceDigest = await treeDigest(file)
           await cp(file, stage, { recursive: true, verbatimSymlinks: true })
           if (await treeDigest(stage) !== sourceDigest) throw new SkillError('source_changed', 'Skill directory changed during install.')
         } else {
           if (!info.isFile() || !file.endsWith('.tgz') || info.size > MAX_PACKAGE_BYTES) throw new SkillError('invalid_source', 'Install a prepared skill directory or npm .tgz.')
-          await extractTar(await readFile(file), stage, 'package')
+          report?.({ phase: 'extract' })
+          await extractTar(await readFile(file, { signal }), stage, 'package')
         }
         installedFrom = { kind: 'local', path: file }
       }
+      signal?.throwIfAborted()
+      report?.({ phase: 'validate' })
       const root = await realpath(stage)
       const { manifest } = await loadPackage(root)
       if (spec && manifest.version !== spec[2]) throw new SkillError('version_mismatch', 'npm version and VulcanSkills version must agree.')
       const digest = await treeDigest(root)
       return await this.mutate(async state => {
+        signal?.throwIfAborted()
+        report?.({ phase: 'publish' })
+        signal?.throwIfAborted()
         const previous = state.skills[manifest.id]
         if (previous?.source.kind === 'npm' &&
           (installedFrom.kind !== 'npm' || previous.source.name !== installedFrom.name || previous.source.registry !== installedFrom.registry)) {
@@ -104,7 +124,7 @@ export class SkillStore {
         }
         state.skills[record.id] = record
         return record
-      })
+      }, signal)
     } finally {
       await rm(stage, { recursive: true, force: true })
     }
@@ -161,12 +181,12 @@ export class SkillStore {
 
   // Publish one update while retaining concurrent unrelated changes.
   // 发布一项更新，同时保留并发的无关修改。
-  async mutate(change) {
+  async mutate(change, signal) {
     return withLock(this.home, async () => {
       const state = await this.state()
       const result = await change(state)
       await atomicJson(this.stateFile, state)
       return result
-    })
+    }, signal)
   }
 }

@@ -53,9 +53,17 @@ export async function extractTar(buffer, directory, root) {
   }
 }
 
-// Download an exact registry version and verify its published SHA-512 integrity.
-// 下载 Registry 中的精确版本并按发行记录校验 SHA-512。
-export async function registryArchive(name, version, registry, signal) {
+/**
+ * Download the exact registry version and verify its published SHA-512 integrity.
+ * 下载 Registry 中的精确版本并按发行记录校验 SHA-512。
+ * @param {string} name Canonical npm package name.
+ * @param {string} version Exact requested npm version.
+ * @param {URL} registry Approved registry base.
+ * @param {AbortSignal} [signal] Caller cancellation.
+ * @param {(progress: object) => void} [progress] Archive download and integrity stages.
+ * @returns {Promise<Buffer>} Verified package archive.
+ */
+export async function registryArchive(name, version, registry, signal, progress) {
   const metadataUrl = new URL(`${encodeURIComponent(name)}/${encodeURIComponent(version)}`, registry)
   const metadata = parseJson((await download(metadataUrl, 4 * 1024 * 1024, signal)).toString('utf8'), metadataUrl.pathname)
   if (metadata.name !== name || metadata.version !== version || typeof metadata.dist?.tarball !== 'string' ||
@@ -66,7 +74,10 @@ export async function registryArchive(name, version, registry, signal) {
   if (url.origin !== registry.origin || !url.pathname.startsWith(registry.pathname) || url.username || url.password) {
     throw new SkillError('invalid_source', 'Registry tarball leaves the configured registry.')
   }
-  const buffer = await download(url, MAX_PACKAGE_BYTES, signal)
+  const buffer = await download(url, MAX_PACKAGE_BYTES, signal, progress === undefined
+    ? undefined : bytes => { progress({ phase: 'download', ...bytes }) })
+  signal?.throwIfAborted()
+  progress?.({ phase: 'verify' })
   const integrity = `sha512-${createHash('sha512').update(buffer).digest('base64')}`
   if (integrity !== metadata.dist.integrity) throw new SkillError('integrity_mismatch', 'Registry tarball does not match its SHA-512 integrity.')
   return buffer

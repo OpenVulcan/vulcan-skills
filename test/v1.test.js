@@ -5,6 +5,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { gzipSync } from 'node:zlib'
 import { c as pack } from 'tar'
 import { SkillRuntime } from '../src/runtime.js'
 import { SkillStore, toolMode } from '../src/store.js'
@@ -80,6 +81,62 @@ test('npm registry installs a pinned SHA-512 package from a configured source', 
   corrupt = true
   await assert.rejects(store.install('npm:@test/echo@1.0.0'), { code: 'integrity_mismatch' })
   await assert.rejects(store.install('npm:@test/echo@latest'), { code: 'invalid_source' })
+})
+
+test('installation reports real bytes, unknown totals, and cancellation without publication', async t => {
+  const { source, root, store } = await fixture(t)
+  const archive = path.join(root, 'progress.tgz')
+  await pack({ cwd: root, file: archive, gzip: true }, [path.basename(source)])
+  const bytes = await readFile(archive)
+  const encoded = gzipSync(bytes)
+  const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64')
+  let responseKind = 'fixed'
+  const server = createServer((request, response) => {
+    if (request.url === '/%40test%2Fecho/1.0.0') {
+      response.end(JSON.stringify({ name: '@test/echo', version: '1.0.0', dist: { integrity, tarball: new URL('progress.tgz', registry) } }))
+      return
+    }
+    if (responseKind === 'encoded') {
+      response.writeHead(200, { 'content-encoding': 'gzip', 'content-length': encoded.byteLength })
+      response.end(encoded)
+      return
+    }
+    if (responseKind === 'fixed') response.setHeader('content-length', bytes.byteLength)
+    const part = Math.floor(bytes.byteLength / 2)
+    response.write(bytes.subarray(0, part))
+    // Keep the archive incomplete long enough to observe real mid-transfer progress.
+    // 短暂保持归档未传完，以便观察到实际的中途下载进度。
+    if (responseKind !== 'cancel') setTimeout(() => { response.end(bytes.subarray(part)) }, 40)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const registry = `http://127.0.0.1:${server.address().port}/`
+  const locator = 'npm:@test/echo@1.0.0'
+  for (const kind of ['fixed', 'chunked', 'encoded']) {
+    responseKind = kind
+    const events = []
+    const receipt = await store.install(locator, registry, { onProgress: event => { events.push(event) } })
+    assert.equal(receipt.id, 'test.echo')
+    assert.ok(events.every(event => event.packageName === '@test/echo'))
+    assert.deepEqual([...new Set(events.map(event => event.phase))], ['resolve', 'download', 'verify', 'extract', 'validate', 'publish'])
+    const download = events.filter(event => event.phase === 'download')
+    assert.equal(download[0].receivedBytes, 0)
+    assert.equal(download.at(-1).receivedBytes, bytes.byteLength)
+    assert.ok(download.every(event => event.totalBytes === (kind === 'fixed' ? bytes.byteLength : null)))
+    if (kind !== 'encoded') assert.ok(download.some(event => event.receivedBytes > 0 && event.receivedBytes < bytes.byteLength))
+  }
+
+  const emptyStore = new SkillStore(path.join(root, 'cancelled-home'))
+  const controller = new AbortController()
+  const cancelled = new Error('Cancel the archive download')
+  responseKind = 'cancel'
+  await assert.rejects(emptyStore.install(locator, registry, {
+    signal: controller.signal,
+    onProgress(event) {
+      if (event.phase === 'download' && event.receivedBytes > 0) controller.abort(cancelled)
+    },
+  }), cancelled)
+  assert.deepEqual((await emptyStore.state()).skills, {})
 })
 
 test('workers validate input and reuse the same process for the same workspace', async t => {

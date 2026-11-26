@@ -49,23 +49,47 @@ export function registryUrl(value) {
   return url
 }
 
-// Avoid implicit redirects and bound every metadata and artifact response.
-// 禁止隐式重定向，并限制元数据和下载产物的响应大小。
-export async function download(url, limit, signal = AbortSignal.timeout(180_000)) {
+/**
+ * Read an HTTP response within its byte budget and optionally report observed body bytes.
+ * 在字节限额内读取 HTTP 响应，并可报告已收到的响应体字节。
+ * @param {URL} url Artifact or metadata URL; redirects are refused.
+ * @param {number} limit Maximum accepted size in bytes.
+ * @param {AbortSignal} signal Caller cancellation, or the default download deadline.
+ * @param {(progress: {receivedBytes: number, totalBytes: number | null}) => void} [progress] Synchronous byte observer.
+ * @returns {Promise<Buffer>} Complete decoded response body.
+ */
+export async function download(url, limit, signal = AbortSignal.timeout(180_000), progress) {
   const response = await fetch(url, { redirect: 'error', signal })
   if (!response.ok || response.body === null) throw new SkillError('download_failed', `HTTP ${response.status} from ${url.origin}`)
-  if (Number(response.headers.get('content-length')) > limit) {
+  const length = Number(response.headers.get('content-length'))
+  if (length > limit) {
     await response.body.cancel()
     throw new SkillError('size_limit', 'Download exceeds the permitted size.')
   }
+  const encoding = response.headers.get('content-encoding')
+  // Fetch decodes encoded bodies, whose wire length cannot be used for decoded-byte progress.
+  // Fetch 会解码响应体，传输长度无法用于计算解码后字节的进度。
+  const totalBytes = (encoding === null || encoding === 'identity') && Number.isSafeInteger(length) && length > 0 ? length : null
   const chunks = []
   let size = 0
-  for await (const chunk of response.body) {
-    size += chunk.byteLength
-    if (size > limit) throw new SkillError('size_limit', 'Download exceeds the permitted size.')
-    chunks.push(chunk)
+  const reader = response.body.getReader()
+  let completed = false
+  try {
+    progress?.({ receivedBytes: size, totalBytes })
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      size += chunk.value.byteLength
+      if (size > limit) throw new SkillError('size_limit', 'Download exceeds the permitted size.')
+      chunks.push(chunk.value)
+      progress?.({ receivedBytes: size, totalBytes })
+    }
+    completed = true
+    return Buffer.concat(chunks, size)
+  } finally {
+    if (!completed) await reader.cancel().catch(() => undefined)
+    reader.releaseLock()
   }
-  return Buffer.concat(chunks, size)
 }
 
 // Serialize cross-process publication inside one existing directory.
