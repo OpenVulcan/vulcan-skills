@@ -8,6 +8,7 @@ import test from 'node:test'
 import { gzipSync } from 'node:zlib'
 import { c as pack } from 'tar'
 import { SkillRuntime } from '../src/runtime.js'
+import { createSystemSkillStartup } from '../src/startup.js'
 import { SkillStore, toolMode } from '../src/store.js'
 
 // Construct a real mixed-language package in an isolated test directory.
@@ -137,6 +138,46 @@ test('installation reports real bytes, unknown totals, and cancellation without 
     },
   }), cancelled)
   assert.deepEqual((await emptyStore.state()).skills, {})
+})
+
+test('startup upgrades only the pinned identity and keeps local enablement and modes', async t => {
+  const { source, manifest, root, store } = await fixture(t)
+  await store.install(source)
+  await store.setEnabled(manifest.id, false)
+  await store.setMode(manifest.id, 'echo', 'implicit')
+  await writeFile(path.join(source, 'vulcan-skill.json'), JSON.stringify({ ...manifest, version: '1.1.0' }))
+  const failures = []
+  const startup = createSystemSkillStartup(store, [
+    { id: 'test.unrelated', version: '1.1.0', source },
+    { id: manifest.id, version: '1.1.0', source },
+  ], error => { failures.push(error) })
+  const stages = []
+  startup.subscribe(() => { throw new Error('A stopped subscriber failed.') })
+  const unsubscribe = startup.subscribe(() => { stages.push(startup.getSnapshot()) })
+  assert.deepEqual(startup.getSnapshot().skills.map(row => row.status), ['pending', 'pending'])
+  const running = startup.start()
+  assert.equal(startup.start(), running)
+  await running
+  unsubscribe()
+  const final = startup.getSnapshot()
+  assert.deepEqual(final.skills, [
+    { id: 'test.unrelated', version: '1.1.0', status: 'failed', errorCode: 'package_identity_mismatch' },
+    { id: manifest.id, version: '1.1.0', status: 'ready', installedVersion: '1.1.0', enabled: false },
+  ])
+  assert.ok(stages.some(view => view.skills.some(row => row.status === 'installing' && row.phase === 'copy')))
+  assert.equal(failures.length, 1)
+  assert.equal(JSON.stringify(final).includes(source), false)
+  assert.deepEqual(Object.keys((await store.state()).skills), [manifest.id])
+  assert.equal(toolMode((await store.state()).skills[manifest.id], manifest.tools[0]), 'implicit')
+  await startup.close()
+
+  const warm = createSystemSkillStartup(store, [{ id: manifest.id, version: '1.0.0', source: path.join(root, 'unavailable') }])
+  await warm.start()
+  assert.deepEqual(warm.getSnapshot().skills, [
+    { id: manifest.id, version: '1.0.0', status: 'ready', installedVersion: '1.1.0', enabled: false },
+  ])
+  await warm.close()
+  assert.throws(() => createSystemSkillStartup(store, [{ id: manifest.id, version: 'latest', source }]), { code: 'invalid_system_skills' })
 })
 
 test('workers validate input and reuse the same process for the same workspace', async t => {

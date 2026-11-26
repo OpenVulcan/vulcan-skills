@@ -6,6 +6,7 @@ import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { SkillStore, toolMode } from './store.js'
 import { SkillRuntime } from './runtime.js'
+import { createSystemSkillStartup } from './startup.js'
 import { SkillError } from './support.js'
 
 export const name = 'vulcan-skills'
@@ -86,9 +87,13 @@ function definition(ctx, runtime, record, binding, mode) {
 
 // Mount the common store and the native DSH agent/tool integration.
 // 挂载共用技能仓库和 DSH 原生工具集成。
-export function apply(ctx) {
+export function apply(ctx, config = {}) {
   const store = new SkillStore()
   const runtime = new SkillRuntime(store)
+  const startup = createSystemSkillStartup(store, config.systemSkills, error => {
+    ctx.logger.warn(`VulcanSkills startup observer failed: ${String(error)}`)
+  })
+  ctx.provide('vulcanSkillsStartup', startup)
   const active = new Map()
   let guides = new Map()
   let refresh = Promise.resolve()
@@ -229,6 +234,11 @@ export function apply(ctx) {
       watcher.on('error', error => ctx.logger.warn(`VulcanSkills catalog watcher: ${error.message}`))
       return load()
     }).catch(error => ctx.logger.warn(`VulcanSkills catalog: ${error.message}`))
+    void refresh.then(async () => {
+      if (closed) return
+      await startup.start()
+      if (!closed && startup.getSnapshot().skills.length > 0) schedule()
+    }).catch(error => ctx.logger.warn(`VulcanSkills startup: ${String(error)}`))
     return async () => {
       closed = true
       clearTimeout(timer)
@@ -237,7 +247,7 @@ export function apply(ctx) {
       disposeGuides()
       for (const entry of active.values()) entry.dispose()
       active.clear()
-      await runtime.close()
+      await Promise.all([startup.close(), runtime.close()])
     }
   }, 'vulcan-skills runtime')
 }

@@ -54,12 +54,15 @@ export function registryUrl(value) {
  * 在字节限额内读取 HTTP 响应，并可报告已收到的响应体字节。
  * @param {URL} url Artifact or metadata URL; redirects are refused.
  * @param {number} limit Maximum accepted size in bytes.
- * @param {AbortSignal} signal Caller cancellation, or the default download deadline.
+ * @param {AbortSignal} [signal] Caller cancellation in addition to the download deadline.
  * @param {(progress: {receivedBytes: number, totalBytes: number | null}) => void} [progress] Synchronous byte observer.
  * @returns {Promise<Buffer>} Complete decoded response body.
  */
-export async function download(url, limit, signal = AbortSignal.timeout(180_000), progress) {
-  const response = await fetch(url, { redirect: 'error', signal })
+export async function download(url, limit, signal, progress) {
+  // Keep the default deadline when the caller also owns a cancellation signal.
+  // 调用方提供取消信号时仍保留默认下载期限。
+  const deadline = AbortSignal.timeout(180_000)
+  const response = await fetch(url, { redirect: 'error', signal: signal === undefined ? deadline : AbortSignal.any([deadline, signal]) })
   if (!response.ok || response.body === null) throw new SkillError('download_failed', `HTTP ${response.status} from ${url.origin}`)
   const length = Number(response.headers.get('content-length'))
   if (length > limit) {
@@ -94,20 +97,24 @@ export async function download(url, limit, signal = AbortSignal.timeout(180_000)
 
 // Serialize cross-process publication inside one existing directory.
 // 在同一个目录上串行化跨进程发布操作。
-export async function withLock(directory, work, signal = AbortSignal.timeout(60_000)) {
+export async function withLock(directory, work, signal) {
+  // Bound lock acquisition independently of the caller's lifetime.
+  // 锁获取期限独立于调用方生命周期。
+  const deadline = AbortSignal.timeout(60_000)
+  const acquisition = signal === undefined ? deadline : AbortSignal.any([deadline, signal])
   await mkdir(directory, { recursive: true })
   let release
   while (release === undefined) {
-    signal.throwIfAborted()
+    acquisition.throwIfAborted()
     try {
       release = await lockfile.lock(directory, { stale: 60_000 })
     } catch (error) {
       if (error.code !== 'ELOCKED') throw error
-      await delay(250, undefined, { signal })
+      await delay(250, undefined, { signal: acquisition })
     }
   }
   try {
-    signal.throwIfAborted()
+    acquisition.throwIfAborted()
     return await work()
   } finally {
     await release()

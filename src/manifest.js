@@ -6,8 +6,21 @@ import { packageFile, parseJson, SkillError } from './support.js'
 
 const schema = parseJson(await readFile(new URL('../schemas/1.0.0/vulcan-skill.schema.json', import.meta.url), 'utf8'), 'protocol schema')
 const schemaValidator = new Ajv2020({ strict: true, allErrors: true }).compile(schema)
+const packageId = new RegExp(schema.properties.id.pattern, 'u')
+const packageVersion = new RegExp(schema.properties.version.pattern, 'u')
 export const PROTOCOL_VERSION = '1.0.0'
 
+/**
+ * Test an exact system package identity against the package protocol's schema.
+ * 按技能包协议 Schema 校验精确的系统技能标识和版本。
+ * @param {unknown} id Package identifier.
+ * @param {unknown} version Exact package version.
+ * @returns {boolean} Whether both fields use their canonical wire forms.
+ */
+export function isPackageIdentity(id, version) {
+  return typeof id === 'string' && packageId.test(id)
+    && typeof version === 'string' && packageVersion.test(version) && semver.valid(version) !== null
+}
 // Keep projected model tool names stable even when a tool is renamed for presentation.
 // 在界面显示名称变化时保持模型接收的工具名稳定。
 export function publicToolName(skillId, toolId) {

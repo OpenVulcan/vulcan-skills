@@ -50,10 +50,10 @@ export class SkillStore {
    * 发布已验证的不可变技能包，并可报告实际处理阶段。
    * @param {string} source Local directory, npm archive, or exact npm locator.
    * @param {string} [registryOverride] Registry used only for this install.
-   * @param {{signal?: AbortSignal, onProgress?: (event: object) => void}} [options] Cancellation and stage notifications.
+   * @param {{signal?: AbortSignal, onProgress?: (event: object) => void, expected?: {id: string, version: string}}} [options] Lifecycle and optional pinned identity.
    * @returns {Promise<object>} The committed installed package record.
    */
-  async install(source, registryOverride, { signal, onProgress } = {}) {
+  async install(source, registryOverride, { signal, onProgress, expected } = {}) {
     signal?.throwIfAborted()
     const spec = NPM_SPEC.exec(source)
     const packageName = spec?.[1] ?? path.basename(source)
@@ -94,12 +94,17 @@ export class SkillStore {
       const root = await realpath(stage)
       const { manifest } = await loadPackage(root)
       if (spec && manifest.version !== spec[2]) throw new SkillError('version_mismatch', 'npm version and VulcanSkills version must agree.')
+      if (expected !== undefined && (manifest.id !== expected.id || manifest.version !== expected.version)) {
+        throw new SkillError('package_identity_mismatch', 'Installed content does not match the configured system skill ID and version.')
+      }
       const digest = await treeDigest(root)
       return await this.mutate(async state => {
         signal?.throwIfAborted()
         report?.({ phase: 'publish' })
         signal?.throwIfAborted()
-        const previous = state.skills[manifest.id]
+        // Project only records owned by the persisted catalog.
+        // 只读取持久化目录实际拥有的记录。
+        const previous = Object.hasOwn(state.skills, manifest.id) ? state.skills[manifest.id] : undefined
         if (previous?.source.kind === 'npm' &&
           (installedFrom.kind !== 'npm' || previous.source.name !== installedFrom.name || previous.source.registry !== installedFrom.registry)) {
           throw new SkillError('source_mismatch', 'The installed skill is bound to a different npm source.')
