@@ -8,6 +8,7 @@
 
 Node.js · Python · CodeKit · DeepSeek Harness
 
+[![npm](https://img.shields.io/npm/v/%40openvulcan%2Fvulcanskills)](https://www.npmjs.com/package/@openvulcan/vulcanskills)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Issues](https://img.shields.io/github/issues/OpenVulcan/vulcan-skills)](https://github.com/OpenVulcan/vulcan-skills/issues)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/OpenVulcan/vulcan-skills/pulls)
@@ -67,7 +68,11 @@ Les deux appels renvoient `hello`. Le champ `runtime` vaut respectivement `node`
 
 ## Intégrer le moteur
 
-Importez `@openvulcan/vulcan-skills/core` pour gérer le catalogue, l’installation, l’enregistrement et l’exécution. Distribuez `node-worker.mjs` et `python-worker.py` dans le même répertoire que le moteur compilé. L’hôte isole les sessions et les processus, approuve les correctifs et stocke les résultats. Consultez le [guide d’intégration en chinois](docs/usage.md).
+```sh
+npm install @openvulcan/vulcanskills
+```
+
+Importez `@openvulcan/vulcanskills/core` pour gérer le catalogue, l’installation, l’enregistrement et l’exécution. Distribuez `node-worker.mjs` et `python-worker.py` dans le même répertoire que le moteur compilé. L’hôte isole les sessions et les processus, approuve les correctifs et stocke les résultats. Consultez le [guide d’intégration en chinois](docs/usage.md).
 
 ## Contribuer
 

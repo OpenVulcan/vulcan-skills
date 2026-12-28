@@ -8,6 +8,7 @@
 
 Node.js · Python · CodeKit · DeepSeek Harness
 
+[![npm](https://img.shields.io/npm/v/%40openvulcan%2Fvulcanskills)](https://www.npmjs.com/package/@openvulcan/vulcanskills)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Issues](https://img.shields.io/github/issues/OpenVulcan/vulcan-skills)](https://github.com/OpenVulcan/vulcan-skills/issues)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/OpenVulcan/vulcan-skills/pulls)
@@ -67,7 +68,11 @@ node src/cli.js run openvulcan.echo python_echo --args '{"text":"hello"}'
 
 ## 런타임 통합하기
 
-`@openvulcan/vulcan-skills/core`에서 카탈로그, 설치, 등록, 실행 기능을 가져옵니다. 빌드할 때 `node-worker.mjs`와 `python-worker.py`를 컴파일된 런타임과 같은 디렉터리에 배치하세요. 호스트는 세션 격리, 프로세스 샌드박스, 패치 승인과 결과 저장을 담당합니다. [통합 안내서(중국어)](docs/usage.md)를 참고하세요.
+```sh
+npm install @openvulcan/vulcanskills
+```
+
+`@openvulcan/vulcanskills/core`에서 카탈로그, 설치, 등록, 실행 기능을 가져옵니다. 빌드할 때 `node-worker.mjs`와 `python-worker.py`를 컴파일된 런타임과 같은 디렉터리에 배치하세요. 호스트는 세션 격리, 프로세스 샌드박스, 패치 승인과 결과 저장을 담당합니다. [통합 안내서(중국어)](docs/usage.md)를 참고하세요.
 
 ## 기여하기
 

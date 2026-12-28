@@ -8,6 +8,7 @@
 
 Node.js · Python · CodeKit · DeepSeek Harness
 
+[![npm](https://img.shields.io/npm/v/%40openvulcan%2Fvulcanskills)](https://www.npmjs.com/package/@openvulcan/vulcanskills)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Issues](https://img.shields.io/github/issues/OpenVulcan/vulcan-skills)](https://github.com/OpenVulcan/vulcan-skills/issues)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/OpenVulcan/vulcan-skills/pulls)
@@ -67,7 +68,11 @@ Both calls return `hello` with `runtime` set to `node` and `python` respectively
 
 ## Embed the runtime
 
-Import `@openvulcan/vulcan-skills/core` for the catalog, installation, registration and execution. Bundle `node-worker.mjs` and `python-worker.py` beside the compiled runtime. The host provides session isolation, process sandboxing, patch approval and result storage. See the [integration guide in Chinese](docs/usage.md).
+```sh
+npm install @openvulcan/vulcanskills
+```
+
+Import `@openvulcan/vulcanskills/core` for the catalog, installation, registration and execution. Bundle `node-worker.mjs` and `python-worker.py` beside the compiled runtime. The host provides session isolation, process sandboxing, patch approval and result storage. See the [integration guide in Chinese](docs/usage.md).
 
 ## Contributing
 

@@ -1,7 +1,19 @@
 {
-  "name": "@openvulcan/vulcan-skills",
+  "name": "@openvulcan/vulcanskills",
   "version": "0.1.0",
   "description": "VulcanSkills runtime, package management, native drivers and DSH integration",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/OpenVulcan/vulcan-skills.git"
+  },
+  "homepage": "https://github.com/OpenVulcan/vulcan-skills#readme",
+  "bugs": {
+    "url": "https://github.com/OpenVulcan/vulcan-skills/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "icon": "./assets/vulcanskills.png",
   "type": "module",
   "license": "MIT",
   "engines": {
@@ -9,10 +21,12 @@
     "dsh": ">=0.2.2-rc.3 <0.3.0 || >=0.2.3-alpha.2 <0.3.0 || 0.4.0-rc.1"
   },
   "bin": {
-    "vulcan-skills": "./src/cli.js"
+    "vulcan-skills": "src/cli.js"
   },
   "exports": {
     ".": "./src/dsh.js",
+    "./icon": "./assets/vulcanskills.png",
+    "./cordis.patch.yml": "./cordis.patch.yml",
     "./store": "./src/store.js",
     "./core": "./src/core.js",
     "./assets/*": "./assets/*",
@@ -37,6 +51,8 @@
     }
   },
   "keywords": [
+    "vulcanskills",
+    "ai-skills",
     "dsh-plugin",
     "vulcan-skills"
   ],

@@ -8,6 +8,7 @@
 
 Node.js · Python · CodeKit · DeepSeek Harness
 
+[![npm](https://img.shields.io/npm/v/%40openvulcan%2Fvulcanskills)](https://www.npmjs.com/package/@openvulcan/vulcanskills)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Issues](https://img.shields.io/github/issues/OpenVulcan/vulcan-skills)](https://github.com/OpenVulcan/vulcan-skills/issues)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/OpenVulcan/vulcan-skills/pulls)
@@ -67,7 +68,11 @@ node src/cli.js run openvulcan.echo python_echo --args '{"text":"hello"}'
 
 ## Встраивание среды выполнения
 
-Импортируйте `@openvulcan/vulcan-skills/core` для работы с каталогом, установки, регистрации и запуска навыков. При сборке разместите `node-worker.mjs` и `python-worker.py` рядом со скомпилированным модулем среды выполнения. Хост изолирует сеансы и процессы, подтверждает изменения и сохраняет результаты. См. [руководство по интеграции на китайском языке](docs/usage.md).
+```sh
+npm install @openvulcan/vulcanskills
+```
+
+Импортируйте `@openvulcan/vulcanskills/core` для работы с каталогом, установки, регистрации и запуска навыков. При сборке разместите `node-worker.mjs` и `python-worker.py` рядом со скомпилированным модулем среды выполнения. Хост изолирует сеансы и процессы, подтверждает изменения и сохраняет результаты. См. [руководство по интеграции на китайском языке](docs/usage.md).
 
 ## Участие в проекте
 

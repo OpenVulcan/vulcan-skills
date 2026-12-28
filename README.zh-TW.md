@@ -8,6 +8,7 @@
 
 Node.js · Python · CodeKit · DeepSeek Harness
 
+[![npm](https://img.shields.io/npm/v/%40openvulcan%2Fvulcanskills)](https://www.npmjs.com/package/@openvulcan/vulcanskills)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Issues](https://img.shields.io/github/issues/OpenVulcan/vulcan-skills)](https://github.com/OpenVulcan/vulcan-skills/issues)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/OpenVulcan/vulcan-skills/pulls)
@@ -67,7 +68,11 @@ node src/cli.js run openvulcan.echo python_echo --args '{"text":"hello"}'
 
 ## 嵌入執行環境
 
-透過 `@openvulcan/vulcan-skills/core` 取得技能目錄、安裝、註冊與執行功能。建置時，將 `node-worker.mjs` 和 `python-worker.py` 放在編譯後的執行環境旁。宿主負責隔離工作階段、提供行程沙箱、審核修補程式及儲存結果。詳見[整合指南](docs/usage.md)。
+```sh
+npm install @openvulcan/vulcanskills
+```
+
+透過 `@openvulcan/vulcanskills/core` 取得技能目錄、安裝、註冊與執行功能。建置時，將 `node-worker.mjs` 和 `python-worker.py` 放在編譯後的執行環境旁。宿主負責隔離工作階段、提供行程沙箱、審核修補程式及儲存結果。詳見[整合指南](docs/usage.md)。
 
 ## 參與貢獻
 

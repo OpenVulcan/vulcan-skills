@@ -2,7 +2,14 @@
 
 ## 管理技能
 
-在项目目录运行 `npm ci`。以下命令使用源码入口。安装了运行器 npm 包时，也可以使用 `vulcan-skills` 命令。
+使用 Node.js 24 或更高版本。可以从 npm 安装独立命令行工具。
+
+```sh
+npm install -g @openvulcan/vulcanskills@0.1.0
+vulcan-skills --help
+```
+
+以下示例使用源码入口，需要先在项目目录运行 `npm ci`。已全局安装时，直接将 `node src/cli.js` 换成 `vulcan-skills`。
 
 ```sh
 node src/cli.js install ./examples/echo
@@ -35,11 +42,17 @@ node src/cli.js install ./my-skill-1.2.3.tgz
 
 ## 接入兼容的 DSH profile
 
-在源码目录打包，把生成的本地 `.tgz` 安装到实际使用的 profile。
+已启用 OpenVulcan 内置 VulcanSkills 的 profile 无需再安装独立运行器，避免重复注册工具。单独接入时可以直接安装 npm 包。
+
+```sh
+dsh plugin --profile web add @openvulcan/vulcanskills@0.1.0
+```
+
+本地开发也可以在源码目录打包，把生成的 `.tgz` 安装到实际使用的 profile。
 
 ```sh
 npm pack
-dsh plugin --profile web add ./openvulcan-vulcan-skills-0.1.0.tgz
+dsh plugin --profile web add ./openvulcan-vulcanskills-0.1.0.tgz
 dsh --profile web
 ```
 
