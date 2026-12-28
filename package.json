@@ -22,13 +22,14 @@
   },
   "files": [
     "src",
+    "assets/vulcanskills.png",
     "assets/default.png",
     "assets/codekit.png",
     "schemas",
     "docs",
     "examples",
     "cordis.patch.yml",
-    "README.zh-CN.md"
+    "README.*.md"
   ],
   "dsh": {
     "bundle": {
