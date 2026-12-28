@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import lockfile from 'proper-lockfile'
 import { parseDocument } from 'yaml'
 
+export const registries = Object.freeze({ npm: 'https://registry.npmjs.org/', mirror: 'https://registry.npmmirror.com/' })
 export const MAX_PACKAGE_BYTES = 192 * 1024 * 1024
 export const MAX_PACKAGE_ENTRIES = 20_000
 
@@ -49,41 +50,87 @@ export function registryUrl(value) {
   return url
 }
 
-// Avoid implicit redirects and bound every metadata and artifact response.
-// 禁止隐式重定向，并限制元数据和下载产物的响应大小。
-export async function download(url, limit, signal = AbortSignal.timeout(180_000)) {
-  const response = await fetch(url, { redirect: 'error', signal })
-  if (!response.ok || response.body === null) throw new SkillError('download_failed', `HTTP ${response.status} from ${url.origin}`)
-  if (Number(response.headers.get('content-length')) > limit) {
+/**
+ * Read an HTTP response within its byte budget and optionally report observed body bytes.
+ * 在字节限额内读取 HTTP 响应，并可报告已收到的响应体字节。
+ * @param {URL} url Artifact or metadata URL. Only a pinned npmmirror archive may use its CDN.
+ * @param {number} limit Maximum accepted size in bytes.
+ * @param {AbortSignal} [signal] Caller cancellation in addition to the download deadline.
+ * @param {(progress: {receivedBytes: number, totalBytes: number | null}) => void} [progress] Synchronous byte observer.
+ * @param {URL} [cdn] Expected mirror archive URL (generated from package identity).
+ * @returns {Promise<Buffer>} Complete decoded response body.
+ */
+export async function download(url, limit, signal, progress, cdn) {
+  // Keep the default deadline when the caller also owns a cancellation signal.
+  // 调用方提供取消信号时仍保留默认下载期限。
+  const deadline = AbortSignal.timeout(180_000)
+  const timeout = signal === undefined ? deadline : AbortSignal.any([deadline, signal])
+  let response = await fetch(url, { redirect: cdn ? 'manual' : 'error', signal: timeout })
+  if (cdn && [301, 302, 303, 307, 308].includes(response.status)) {
+    await response.body?.cancel()
+    const location = new URL(response.headers.get('location') ?? '', url)
+    if (url.origin + '/' !== registries.mirror || location.href !== cdn.href) {
+      throw new SkillError('invalid_source', 'Unexpected mirror redirect.')
+    }
+    response = await fetch(cdn, { redirect: 'error', signal: timeout })
+  }
+  if (!response.ok || response.body === null) {
+    await response.body?.cancel()
+    const error = new SkillError('download_failed', 'HTTP ' + response.status + ' from ' + url.origin)
+    error.status = response.status
+    throw error
+  }
+  const length = Number(response.headers.get('content-length'))
+  if (length > limit) {
     await response.body.cancel()
     throw new SkillError('size_limit', 'Download exceeds the permitted size.')
   }
+  const encoding = response.headers.get('content-encoding')
+  // Fetch decodes encoded bodies, whose wire length cannot be used for decoded-byte progress.
+  // Fetch 会解码响应体，传输长度无法用于计算解码后字节的进度。
+  const totalBytes = (encoding === null || encoding === 'identity') && Number.isSafeInteger(length) && length > 0 ? length : null
   const chunks = []
   let size = 0
-  for await (const chunk of response.body) {
-    size += chunk.byteLength
-    if (size > limit) throw new SkillError('size_limit', 'Download exceeds the permitted size.')
-    chunks.push(chunk)
+  const reader = response.body.getReader()
+  let completed = false
+  try {
+    progress?.({ receivedBytes: size, totalBytes })
+    for (;;) {
+      const chunk = await reader.read()
+      if (chunk.done) break
+      size += chunk.value.byteLength
+      if (size > limit) throw new SkillError('size_limit', 'Download exceeds the permitted size.')
+      chunks.push(chunk.value)
+      progress?.({ receivedBytes: size, totalBytes })
+    }
+    completed = true
+    return Buffer.concat(chunks, size)
+  } finally {
+    if (!completed) await reader.cancel().catch(() => undefined)
+    reader.releaseLock()
   }
-  return Buffer.concat(chunks, size)
 }
 
 // Serialize cross-process publication inside one existing directory.
 // 在同一个目录上串行化跨进程发布操作。
-export async function withLock(directory, work, signal = AbortSignal.timeout(60_000)) {
+export async function withLock(directory, work, signal) {
+  // Bound lock acquisition independently of the caller's lifetime.
+  // 锁获取期限独立于调用方生命周期。
+  const deadline = AbortSignal.timeout(60_000)
+  const acquisition = signal === undefined ? deadline : AbortSignal.any([deadline, signal])
   await mkdir(directory, { recursive: true })
   let release
   while (release === undefined) {
-    signal.throwIfAborted()
+    acquisition.throwIfAborted()
     try {
       release = await lockfile.lock(directory, { stale: 60_000 })
     } catch (error) {
       if (error.code !== 'ELOCKED') throw error
-      await delay(250, undefined, { signal })
+      await delay(250, undefined, { signal: acquisition })
     }
   }
   try {
-    signal.throwIfAborted()
+    acquisition.throwIfAborted()
     return await work()
   } finally {
     await release()

@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { x as unpack } from 'tar'
-import { download, MAX_PACKAGE_BYTES, MAX_PACKAGE_ENTRIES, parseJson, portablePath, SkillError } from './support.js'
+import { download, registries, MAX_PACKAGE_BYTES, MAX_PACKAGE_ENTRIES, parseJson, portablePath, SkillError } from './support.js'
 
 // Validate extraction names and aggregate declared output sizes.
 // 校验解包路径和归档所声明的总输出大小。
@@ -53,9 +53,17 @@ export async function extractTar(buffer, directory, root) {
   }
 }
 
-// Download an exact registry version and verify its published SHA-512 integrity.
-// 下载 Registry 中的精确版本并按发行记录校验 SHA-512。
-export async function registryArchive(name, version, registry, signal) {
+/**
+ * Download the exact registry version and verify its published SHA-512 integrity.
+ * 下载 Registry 中的精确版本并按发行记录校验 SHA-512。
+ * @param {string} name Canonical npm package name.
+ * @param {string} version Exact requested npm version.
+ * @param {URL} registry Approved registry base.
+ * @param {AbortSignal} [signal] Caller cancellation.
+ * @param {(progress: object) => void} [progress] Archive download and integrity stages.
+ * @returns {Promise<Buffer>} Verified package archive.
+ */
+export async function registryArchive(name, version, registry, signal, progress) {
   const metadataUrl = new URL(`${encodeURIComponent(name)}/${encodeURIComponent(version)}`, registry)
   const metadata = parseJson((await download(metadataUrl, 4 * 1024 * 1024, signal)).toString('utf8'), metadataUrl.pathname)
   if (metadata.name !== name || metadata.version !== version || typeof metadata.dist?.tarball !== 'string' ||
@@ -66,7 +74,16 @@ export async function registryArchive(name, version, registry, signal) {
   if (url.origin !== registry.origin || !url.pathname.startsWith(registry.pathname) || url.username || url.password) {
     throw new SkillError('invalid_source', 'Registry tarball leaves the configured registry.')
   }
-  const buffer = await download(url, MAX_PACKAGE_BYTES, signal)
+  // npmmirror serves tarballs via one CDN hop. Derive the only acceptable destination locally.
+  // 镜像归档只接受按包名与版本推导的一次 CDN 跳转。
+  const filename = name.split('/').at(-1) + '-' + version + '.tgz'
+  const cdn = registry.href === registries.mirror
+    ? new URL('https://cdn.npmmirror.com/packages/' + name.replace('@', '%40') + '/' + version + '/' + filename)
+    : undefined
+  const buffer = await download(url, MAX_PACKAGE_BYTES, signal, progress === undefined
+    ? undefined : bytes => { progress({ phase: 'download', ...bytes }) }, cdn)
+  signal?.throwIfAborted()
+  progress?.({ phase: 'verify' })
   const integrity = `sha512-${createHash('sha512').update(buffer).digest('base64')}`
   if (integrity !== metadata.dist.integrity) throw new SkillError('integrity_mismatch', 'Registry tarball does not match its SHA-512 integrity.')
   return buffer

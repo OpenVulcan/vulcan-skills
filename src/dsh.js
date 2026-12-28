@@ -1,13 +1,16 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { watch } from 'node:fs'
 import { mkdir } from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import path from 'node:path'
+import { pathToFileURL } from 'node:url'
 import { SkillStore, toolMode } from './store.js'
 import { SkillRuntime } from './runtime.js'
+import { createSystemSkillStartup } from './startup.js'
 import { SkillError } from './support.js'
 
 export const name = 'vulcan-skills'
-export const inject = ['skills', 'tools', 'workingDirectory', 'sandbox', 'sandboxPolicy', 'subprocess']
+export const inject = ['skills', 'tools', 'workingDirectory', 'sandbox', 'sandboxPolicy', 'subprocess', 'profileContext']
 const DISPATCHER = 'vulcan_skills_call'
 
 // Map stable package identities to DSH-compatible instruction names.
@@ -15,6 +18,16 @@ const DISPATCHER = 'vulcan_skills_call'
 function guideName(id) {
   const suffix = createHash('sha256').update(id).digest('hex').slice(0, 10)
   return `vs-${id.replaceAll('.', '-').slice(0, 48)}-${suffix}`
+}
+
+// Use the tools package from the DSH installation that owns the running profile.
+// 使用运行 profile 所属 DSH 安装中的工具包。
+async function hostPipeline(installAnchor) {
+  const installation = createRequire(installAnchor)
+  const base = createRequire(installation.resolve('@deepseek-ai/dsh-base/package.json'))
+  const entry = base.resolve('@deepseek-ai/dsh-tools/pipeline')
+  const { ToolExecutionPipeline } = await import(pathToFileURL(entry).href)
+  return ToolExecutionPipeline
 }
 
 // Render ordinary JSON values without coercing the recorded value to text.
@@ -74,9 +87,13 @@ function definition(ctx, runtime, record, binding, mode) {
 
 // Mount the common store and the native DSH agent/tool integration.
 // 挂载共用技能仓库和 DSH 原生工具集成。
-export function apply(ctx) {
+export function apply(ctx, config = {}) {
   const store = new SkillStore()
   const runtime = new SkillRuntime(store)
+  const startup = createSystemSkillStartup(store, config.systemSkills, error => {
+    ctx.logger.warn(`VulcanSkills startup observer failed: ${String(error)}`)
+  })
+  ctx.provide('vulcanSkillsStartup', startup)
   const active = new Map()
   let guides = new Map()
   let refresh = Promise.resolve()
@@ -129,7 +146,7 @@ export function apply(ctx) {
         ctx.tools.get(target.name, exec.agent) !== undefined) {
         throw new SkillError('tool_not_found', 'Implicit action is not available in this session.')
       }
-      const Pipeline = await (pipeline ??= import('@deepseek-ai/dsh-tools/pipeline').then(module => module.ToolExecutionPipeline))
+      const Pipeline = await (pipeline ??= hostPipeline(ctx.profileContext.installAnchor))
       const runner = new Pipeline(ctx, { get: candidate => candidate === target.name ? target : undefined })
       const prepare = await runner.prepare({
         callId: randomUUID(), rootCallId: exec.rootCallId, parent: exec.token, agent: exec.agent,
@@ -217,6 +234,11 @@ export function apply(ctx) {
       watcher.on('error', error => ctx.logger.warn(`VulcanSkills catalog watcher: ${error.message}`))
       return load()
     }).catch(error => ctx.logger.warn(`VulcanSkills catalog: ${error.message}`))
+    void refresh.then(async () => {
+      if (closed) return
+      await startup.start()
+      if (!closed && startup.getSnapshot().skills.length > 0) schedule()
+    }).catch(error => ctx.logger.warn(`VulcanSkills startup: ${String(error)}`))
     return async () => {
       closed = true
       clearTimeout(timer)
@@ -225,7 +247,7 @@ export function apply(ctx) {
       disposeGuides()
       for (const entry of active.values()) entry.dispose()
       active.clear()
-      await runtime.close()
+      await Promise.all([startup.close(), runtime.close()])
     }
   }, 'vulcan-skills runtime')
 }

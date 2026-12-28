@@ -31,6 +31,8 @@ node src/cli.js install ./my-skill-1.2.3.tgz
 
 `registry` 管理默认 npm 源。`install --registry <url>` 只覆盖本次技能包下载，生产依赖继续使用默认源。安装器要求精确版本并校验 Registry 公布的 SHA-512。Node 生产依赖由 pnpm 读取锁文件，Python 生产依赖由 uv 从 PyPI 锁定的 Wheel 安装。
 
+宿主可通过 `SkillStore.install(source, registry, { signal, onProgress })` 订阅安装进度。每个事件包含 `packageName` 和 `phase`，阶段为解析、下载、校验归档、解包、复制本地目录、校验技能和写入目录中的实际经过项。下载事件返回 `receivedBytes` 与 `totalBytes`。分块传输或响应编码使长度不可比较时，`totalBytes` 为 `null`，界面应显示正在下载。收到安装回执后再标记完成。取消未完成的下载不会注册技能。
+
 ## 接入兼容的 DSH profile
 
 在源码目录打包，把生成的本地 `.tgz` 安装到实际使用的 profile。
@@ -49,7 +51,11 @@ dsh --profile web
       name: /absolute/path/to/vulcan-skills/src/dsh.js
 ```
 
-同一个目录下的管理变更会更新 DSH 技能和工具目录。显式动作使用 `show` 返回的工具名。隐式动作须有 `SKILL.md`，模型可从 DSH 的技能列表加载其指引，再传入指引标出的技能名、动作 ID 和参数。可见性和权限仍由宿主判断。`run` 命令用于本机用户直接测试，与 DSH 中的工具调用入口独立。
+也可以在该宿主插件条目的 `config.systemSkills` 声明系统技能。每项需提供技能 `id`、精确 `version`，以及与该版本匹配的 `npm:<名称>@<版本>` 来源或绝对本地包路径。已安装的相同或更高版本会保留。缺少或低于声明版本时后台补齐，保留既有的启停与生效工具模式。每项独立校验内容的技能 ID、精确版本和协议范围。未声明系统技能时不会自动下载。
+
+宿主通过 Cordis 的 `vulcanSkillsStartup` 服务读取 `getSnapshot()`，通过 `subscribe(listener)` 订阅进度。每一项报告等待、安装中、已安装或失败。安装中的阶段及下载字节来自真实安装任务，快照不携带配置的本地来源路径或 Registry URL。启动任务不阻塞宿主加载。
+
+同一个目录下的管理变更会更新 DSH 技能和工具目录。显式动作使用 `show` 返回的工具名。隐式动作须有 `SKILL.md`，模型可从 DSH 的技能列表加载其指引，再传入指引标出的技能名、动作 ID 和参数。隐式动作从当前 profile 所属的 DSH 安装解析工具执行管线，并沿用宿主的作用域、权限和取消信号。`run` 命令用于本机用户直接测试，与 DSH 中的工具调用入口独立。
 
 ## 运行时
 

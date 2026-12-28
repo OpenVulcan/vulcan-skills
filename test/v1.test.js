@@ -5,8 +5,10 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import { gzipSync } from 'node:zlib'
 import { c as pack } from 'tar'
 import { SkillRuntime } from '../src/runtime.js'
+import { createSystemSkillStartup } from '../src/startup.js'
 import { SkillStore, toolMode } from '../src/store.js'
 
 // Construct a real mixed-language package in an isolated test directory.
@@ -80,6 +82,102 @@ test('npm registry installs a pinned SHA-512 package from a configured source', 
   corrupt = true
   await assert.rejects(store.install('npm:@test/echo@1.0.0'), { code: 'integrity_mismatch' })
   await assert.rejects(store.install('npm:@test/echo@latest'), { code: 'invalid_source' })
+})
+
+test('installation reports real bytes, unknown totals, and cancellation without publication', async t => {
+  const { source, root, store } = await fixture(t)
+  const archive = path.join(root, 'progress.tgz')
+  await pack({ cwd: root, file: archive, gzip: true }, [path.basename(source)])
+  const bytes = await readFile(archive)
+  const encoded = gzipSync(bytes)
+  const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64')
+  let responseKind = 'fixed'
+  const server = createServer((request, response) => {
+    if (request.url === '/%40test%2Fecho/1.0.0') {
+      response.end(JSON.stringify({ name: '@test/echo', version: '1.0.0', dist: { integrity, tarball: new URL('progress.tgz', registry) } }))
+      return
+    }
+    if (responseKind === 'encoded') {
+      response.writeHead(200, { 'content-encoding': 'gzip', 'content-length': encoded.byteLength })
+      response.end(encoded)
+      return
+    }
+    if (responseKind === 'fixed') response.setHeader('content-length', bytes.byteLength)
+    const part = Math.floor(bytes.byteLength / 2)
+    response.write(bytes.subarray(0, part))
+    // Keep the archive incomplete long enough to observe real mid-transfer progress.
+    // 短暂保持归档未传完，以便观察到实际的中途下载进度。
+    if (responseKind !== 'cancel') setTimeout(() => { response.end(bytes.subarray(part)) }, 40)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const registry = `http://127.0.0.1:${server.address().port}/`
+  const locator = 'npm:@test/echo@1.0.0'
+  for (const kind of ['fixed', 'chunked', 'encoded']) {
+    responseKind = kind
+    const events = []
+    const receipt = await store.install(locator, registry, { onProgress: event => { events.push(event) } })
+    assert.equal(receipt.id, 'test.echo')
+    assert.ok(events.every(event => event.packageName === '@test/echo'))
+    assert.deepEqual([...new Set(events.map(event => event.phase))], ['resolve', 'download', 'verify', 'extract', 'validate', 'publish'])
+    const download = events.filter(event => event.phase === 'download')
+    assert.equal(download[0].receivedBytes, 0)
+    assert.equal(download.at(-1).receivedBytes, bytes.byteLength)
+    assert.ok(download.every(event => event.totalBytes === (kind === 'fixed' ? bytes.byteLength : null)))
+    if (kind !== 'encoded') assert.ok(download.some(event => event.receivedBytes > 0 && event.receivedBytes < bytes.byteLength))
+  }
+
+  const emptyStore = new SkillStore(path.join(root, 'cancelled-home'))
+  const controller = new AbortController()
+  const cancelled = new Error('Cancel the archive download')
+  responseKind = 'cancel'
+  await assert.rejects(emptyStore.install(locator, registry, {
+    signal: controller.signal,
+    onProgress(event) {
+      if (event.phase === 'download' && event.receivedBytes > 0) controller.abort(cancelled)
+    },
+  }), cancelled)
+  assert.deepEqual((await emptyStore.state()).skills, {})
+})
+
+test('startup upgrades only the pinned identity and keeps local enablement and modes', async t => {
+  const { source, manifest, root, store } = await fixture(t)
+  await store.install(source)
+  await store.setEnabled(manifest.id, false)
+  await store.setMode(manifest.id, 'echo', 'implicit')
+  await writeFile(path.join(source, 'vulcan-skill.json'), JSON.stringify({ ...manifest, version: '1.1.0' }))
+  const failures = []
+  const startup = createSystemSkillStartup(store, [
+    { id: 'test.unrelated', version: '1.1.0', source },
+    { id: manifest.id, version: '1.1.0', source },
+  ], error => { failures.push(error) })
+  const stages = []
+  startup.subscribe(() => { throw new Error('A stopped subscriber failed.') })
+  const unsubscribe = startup.subscribe(() => { stages.push(startup.getSnapshot()) })
+  assert.deepEqual(startup.getSnapshot().skills.map(row => row.status), ['pending', 'pending'])
+  const running = startup.start()
+  assert.equal(startup.start(), running)
+  await running
+  unsubscribe()
+  const final = startup.getSnapshot()
+  assert.deepEqual(final.skills, [
+    { id: 'test.unrelated', version: '1.1.0', status: 'failed', errorCode: 'package_identity_mismatch' },
+    { id: manifest.id, version: '1.1.0', status: 'ready', installedVersion: '1.1.0', enabled: false },
+  ])
+  assert.ok(stages.some(view => view.skills.some(row => row.status === 'installing' && row.phase === 'copy')))
+  assert.equal(failures.length, 1)
+  assert.equal(JSON.stringify(final).includes(source), false)
+  assert.deepEqual(Object.keys((await store.state()).skills), [manifest.id])
+  assert.equal(toolMode((await store.state()).skills[manifest.id], manifest.tools[0]), 'implicit')
+  await startup.close()
+
+  const warm = createSystemSkillStartup(store, [{ id: manifest.id, version: '1.0.0', source: path.join(root, 'unavailable') }])
+  await warm.start()
+  assert.deepEqual(warm.getSnapshot().skills, [
+    { id: manifest.id, version: '1.0.0', status: 'ready', installedVersion: '1.1.0', enabled: false },
+  ])
+  await warm.close()
+  assert.throws(() => createSystemSkillStartup(store, [{ id: manifest.id, version: 'latest', source }]), { code: 'invalid_system_skills' })
 })
 
 test('workers validate input and reuse the same process for the same workspace', async t => {

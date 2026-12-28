@@ -3,9 +3,8 @@ import path from 'node:path'
 import semver from 'semver'
 import { extractTar, registryArchive } from './archive.js'
 import { loadPackage, PROTOCOL_VERSION } from './manifest.js'
-import { atomicJson, defaultHome, MAX_PACKAGE_BYTES, parseJson, registryUrl, SkillError, treeDigest, withLock } from './support.js'
+import { atomicJson, defaultHome, MAX_PACKAGE_BYTES, parseJson, registries, registryUrl, SkillError, treeDigest, withLock } from './support.js'
 
-const DEFAULT_REGISTRY = 'https://registry.npmjs.org/'
 const NPM_SPEC = /^npm:((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*)@([^@]+)$/
 
 // Return a package's selected mode without consulting inherited object keys.
@@ -29,7 +28,7 @@ export class SkillStore {
     try {
       state = parseJson(await readFile(this.stateFile, 'utf8'), this.stateFile)
     } catch (error) {
-      if (error.code === 'ENOENT') return { format: 1, registry: DEFAULT_REGISTRY, skills: {} }
+      if (error.code === 'ENOENT') return { format: 1, registry: registries.npm, skills: {} }
       throw error
     }
     if (state?.format !== 1 || typeof state.registry !== 'string' || !state.skills || Array.isArray(state.skills) ||
@@ -45,41 +44,66 @@ export class SkillStore {
     return registry
   }
 
-  // Publish a verified immutable package from a directory, npm tarball, or registry.
-  // 从目录、npm 归档或 Registry 发布已验证的不可变技能包。
-  async install(source, registryOverride) {
+  /**
+   * Publish a verified immutable package and optionally report the actual stage.
+   * 发布已验证的不可变技能包，并可报告实际处理阶段。
+   * @param {string} source Local directory, npm archive, or exact npm locator.
+   * @param {string} [registryOverride] Registry used only for this install.
+   * @param {{signal?: AbortSignal, onProgress?: (event: object) => void, expected?: {id: string, version: string}}} [options] Lifecycle and optional pinned identity.
+   * @returns {Promise<object>} The committed installed package record.
+   */
+  async install(source, registryOverride, { signal, onProgress, expected } = {}) {
+    signal?.throwIfAborted()
+    const spec = NPM_SPEC.exec(source)
+    const packageName = spec?.[1] ?? path.basename(source)
+    const report = onProgress === undefined ? undefined : event => { onProgress({ packageName, ...event }) }
+    report?.({ phase: 'resolve' })
     await mkdir(this.home, { recursive: true })
     const stage = await mkdtemp(path.join(this.home, '.install-'))
     try {
-      const spec = NPM_SPEC.exec(source)
       let installedFrom
       if (source.startsWith('npm:')) {
         if (!spec || spec[0] !== source || !semver.valid(spec[2]) || !/^[0-9]/.test(spec[2])) {
           throw new SkillError('invalid_source', 'Use npm:<name>@<exact-version> to install from a registry.')
         }
         const registry = registryUrl(registryOverride ?? (await this.state()).registry)
-        const archive = await registryArchive(spec[1], spec[2], registry)
+        const archive = await registryArchive(spec[1], spec[2], registry, signal, report)
+        signal?.throwIfAborted()
+        report?.({ phase: 'extract' })
         await extractTar(archive, stage, 'package')
         installedFrom = { kind: 'npm', name: spec[1], registry: registry.href, version: spec[2] }
       } else {
         const file = await realpath(source)
         const info = await stat(file)
+        signal?.throwIfAborted()
         if (info.isDirectory()) {
+          report?.({ phase: 'copy' })
           const sourceDigest = await treeDigest(file)
           await cp(file, stage, { recursive: true, verbatimSymlinks: true })
           if (await treeDigest(stage) !== sourceDigest) throw new SkillError('source_changed', 'Skill directory changed during install.')
         } else {
           if (!info.isFile() || !file.endsWith('.tgz') || info.size > MAX_PACKAGE_BYTES) throw new SkillError('invalid_source', 'Install a prepared skill directory or npm .tgz.')
-          await extractTar(await readFile(file), stage, 'package')
+          report?.({ phase: 'extract' })
+          await extractTar(await readFile(file, { signal }), stage, 'package')
         }
         installedFrom = { kind: 'local', path: file }
       }
+      signal?.throwIfAborted()
+      report?.({ phase: 'validate' })
       const root = await realpath(stage)
       const { manifest } = await loadPackage(root)
       if (spec && manifest.version !== spec[2]) throw new SkillError('version_mismatch', 'npm version and VulcanSkills version must agree.')
+      if (expected !== undefined && (manifest.id !== expected.id || manifest.version !== expected.version)) {
+        throw new SkillError('package_identity_mismatch', 'Installed content does not match the configured system skill ID and version.')
+      }
       const digest = await treeDigest(root)
       return await this.mutate(async state => {
-        const previous = state.skills[manifest.id]
+        signal?.throwIfAborted()
+        report?.({ phase: 'publish' })
+        signal?.throwIfAborted()
+        // Project only records owned by the persisted catalog.
+        // 只读取持久化目录实际拥有的记录。
+        const previous = Object.hasOwn(state.skills, manifest.id) ? state.skills[manifest.id] : undefined
         if (previous?.source.kind === 'npm' &&
           (installedFrom.kind !== 'npm' || previous.source.name !== installedFrom.name || previous.source.registry !== installedFrom.registry)) {
           throw new SkillError('source_mismatch', 'The installed skill is bound to a different npm source.')
@@ -104,7 +128,7 @@ export class SkillStore {
         }
         state.skills[record.id] = record
         return record
-      })
+      }, signal)
     } finally {
       await rm(stage, { recursive: true, force: true })
     }
@@ -161,12 +185,12 @@ export class SkillStore {
 
   // Publish one update while retaining concurrent unrelated changes.
   // 发布一项更新，同时保留并发的无关修改。
-  async mutate(change) {
+  async mutate(change, signal) {
     return withLock(this.home, async () => {
       const state = await this.state()
       const result = await change(state)
       await atomicJson(this.stateFile, state)
       return result
-    })
+    }, signal)
   }
 }

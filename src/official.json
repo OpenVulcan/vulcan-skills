@@ -1,0 +1,13 @@
+[
+  {
+    "id": "openvulcan.codekit",
+    "name": "CodeKit",
+    "guideName": "codekit",
+    "package": "@openvulcan/vulcanskills-codekit",
+    "legacyPackage": "@openvulcan/vulcan-skills-codekit",
+    "driver": "codekit-v1",
+    "prefix": "vulcan_codekit_",
+    "legacy": "@openvulcan/dsh-codekit",
+    "targets": ["windows-x64", "windows-arm64", "macos-arm64", "macos-x64", "linux-arm64", "linux-x64"]
+  }
+]
