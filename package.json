@@ -1,16 +1,47 @@
 {
   "name": "@openvulcan/vulcan-skills",
   "version": "0.1.0",
-  "description": "Install and run VulcanSkills packages on DeepSeek Harness",
+  "description": "VulcanSkills runtime, package management, native drivers and DSH integration",
   "type": "module",
   "license": "MIT",
-  "engines": { "node": ">=24", "dsh": ">=0.2.2-rc.3 <0.3.0 || >=0.2.3-alpha.2 <0.3.0" },
-  "bin": { "vulcan-skills": "./src/cli.js" },
-  "exports": { ".": "./src/dsh.js", "./store": "./src/store.js" },
-  "files": ["src", "schemas", "docs", "examples", "cordis.patch.yml", "README.zh-CN.md"],
-  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
-  "keywords": ["dsh-plugin", "vulcan-skills"],
-  "scripts": { "test": "node --test" },
+  "engines": {
+    "node": ">=24",
+    "dsh": ">=0.2.2-rc.3 <0.3.0 || >=0.2.3-alpha.2 <0.3.0 || 0.4.0-rc.1"
+  },
+  "bin": {
+    "vulcan-skills": "./src/cli.js"
+  },
+  "exports": {
+    ".": "./src/dsh.js",
+    "./store": "./src/store.js",
+    "./core": "./src/core.js",
+    "./assets/*": "./assets/*",
+    "./workers/node-worker.mjs": "./src/node-worker.mjs",
+    "./workers/python-worker.py": "./src/python-worker.py",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "src",
+    "assets/default.png",
+    "assets/codekit.png",
+    "schemas",
+    "docs",
+    "examples",
+    "cordis.patch.yml",
+    "README.zh-CN.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "keywords": [
+    "dsh-plugin",
+    "vulcan-skills"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
   "dependencies": {
     "ajv": "^8.20.0",
     "fflate": "^0.8.2",

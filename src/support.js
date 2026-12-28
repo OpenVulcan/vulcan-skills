@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import lockfile from 'proper-lockfile'
 import { parseDocument } from 'yaml'
 
+export const registries = Object.freeze({ npm: 'https://registry.npmjs.org/', mirror: 'https://registry.npmmirror.com/' })
 export const MAX_PACKAGE_BYTES = 192 * 1024 * 1024
 export const MAX_PACKAGE_ENTRIES = 20_000
 
@@ -52,18 +53,33 @@ export function registryUrl(value) {
 /**
  * Read an HTTP response within its byte budget and optionally report observed body bytes.
  * 在字节限额内读取 HTTP 响应，并可报告已收到的响应体字节。
- * @param {URL} url Artifact or metadata URL; redirects are refused.
+ * @param {URL} url Artifact or metadata URL. Only a pinned npmmirror archive may use its CDN.
  * @param {number} limit Maximum accepted size in bytes.
  * @param {AbortSignal} [signal] Caller cancellation in addition to the download deadline.
  * @param {(progress: {receivedBytes: number, totalBytes: number | null}) => void} [progress] Synchronous byte observer.
+ * @param {URL} [cdn] Expected mirror archive URL (generated from package identity).
  * @returns {Promise<Buffer>} Complete decoded response body.
  */
-export async function download(url, limit, signal, progress) {
+export async function download(url, limit, signal, progress, cdn) {
   // Keep the default deadline when the caller also owns a cancellation signal.
   // 调用方提供取消信号时仍保留默认下载期限。
   const deadline = AbortSignal.timeout(180_000)
-  const response = await fetch(url, { redirect: 'error', signal: signal === undefined ? deadline : AbortSignal.any([deadline, signal]) })
-  if (!response.ok || response.body === null) throw new SkillError('download_failed', `HTTP ${response.status} from ${url.origin}`)
+  const timeout = signal === undefined ? deadline : AbortSignal.any([deadline, signal])
+  let response = await fetch(url, { redirect: cdn ? 'manual' : 'error', signal: timeout })
+  if (cdn && [301, 302, 303, 307, 308].includes(response.status)) {
+    await response.body?.cancel()
+    const location = new URL(response.headers.get('location') ?? '', url)
+    if (url.origin + '/' !== registries.mirror || location.href !== cdn.href) {
+      throw new SkillError('invalid_source', 'Unexpected mirror redirect.')
+    }
+    response = await fetch(cdn, { redirect: 'error', signal: timeout })
+  }
+  if (!response.ok || response.body === null) {
+    await response.body?.cancel()
+    const error = new SkillError('download_failed', 'HTTP ' + response.status + ' from ' + url.origin)
+    error.status = response.status
+    throw error
+  }
   const length = Number(response.headers.get('content-length'))
   if (length > limit) {
     await response.body.cancel()

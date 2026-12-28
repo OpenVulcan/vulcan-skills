@@ -3,7 +3,7 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { x as unpack } from 'tar'
-import { download, MAX_PACKAGE_BYTES, MAX_PACKAGE_ENTRIES, parseJson, portablePath, SkillError } from './support.js'
+import { download, registries, MAX_PACKAGE_BYTES, MAX_PACKAGE_ENTRIES, parseJson, portablePath, SkillError } from './support.js'
 
 // Validate extraction names and aggregate declared output sizes.
 // 校验解包路径和归档所声明的总输出大小。
@@ -74,8 +74,14 @@ export async function registryArchive(name, version, registry, signal, progress)
   if (url.origin !== registry.origin || !url.pathname.startsWith(registry.pathname) || url.username || url.password) {
     throw new SkillError('invalid_source', 'Registry tarball leaves the configured registry.')
   }
+  // npmmirror serves tarballs via one CDN hop. Derive the only acceptable destination locally.
+  // 镜像归档只接受按包名与版本推导的一次 CDN 跳转。
+  const filename = name.split('/').at(-1) + '-' + version + '.tgz'
+  const cdn = registry.href === registries.mirror
+    ? new URL('https://cdn.npmmirror.com/packages/' + name.replace('@', '%40') + '/' + version + '/' + filename)
+    : undefined
   const buffer = await download(url, MAX_PACKAGE_BYTES, signal, progress === undefined
-    ? undefined : bytes => { progress({ phase: 'download', ...bytes }) })
+    ? undefined : bytes => { progress({ phase: 'download', ...bytes }) }, cdn)
   signal?.throwIfAborted()
   progress?.({ phase: 'verify' })
   const integrity = `sha512-${createHash('sha512').update(buffer).digest('base64')}`

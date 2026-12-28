@@ -3,8 +3,8 @@ import Ajv2020 from 'ajv/dist/2020.js'
 import semver from 'semver'
 import { createHash } from 'node:crypto'
 import { packageFile, parseJson, SkillError } from './support.js'
+import schema from '../schemas/1.0.0/vulcan-skill.schema.json' with { type: 'json' }
 
-const schema = parseJson(await readFile(new URL('../schemas/1.0.0/vulcan-skill.schema.json', import.meta.url), 'utf8'), 'protocol schema')
 const schemaValidator = new Ajv2020({ strict: true, allErrors: true }).compile(schema)
 const packageId = new RegExp(schema.properties.id.pattern, 'u')
 const packageVersion = new RegExp(schema.properties.version.pattern, 'u')

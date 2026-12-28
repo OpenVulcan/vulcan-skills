@@ -19,11 +19,15 @@ node src/cli.js run openvulcan.echo python_echo --args '{"text":"hello"}'
 
 The CLI installs, upgrades, inspects, enables, disables, and uninstalls skills, and changes each tool's invocation mode. Install from a prepared directory, an npm `.tgz`, or a configured npm registry. The first call prepares the shared interpreter and the skill's locked dependencies.
 
-## DSH integration
+## Runtime and DSH
 
-The bundled DSH plugin can be loaded by a compatible DSH-based Vulcan Code host or installed alongside [dsh-vulcancode](https://github.com/OpenVulcan/dsh-vulcancode). Explicit tools appear individually in the host tool list. Implicit actions are documented in skill guides and routed through `vulcan_skills_call`. Both modes go through DSH's tool policies.
+Use `@openvulcan/vulcan-skills/core` to embed the runtime. It owns package validation, the official catalog, installation, tool modes, guides, native execution and result paging. The host supplies session isolation, process confinement, patch approval and result storage. Bundle the two worker entries next to the compiled runtime.
 
-See the [usage and integration guide in Chinese](docs/usage.md), the [package protocol](docs/package-protocol.md), and the [manifest schema](schemas/1.0.0/vulcan-skill.schema.json). The first version implements Node.js and Python.
+OpenVulcan for DSH includes the runtime. Open **Settings → VulcanSkills** to install CodeKit on demand. Do not install the standalone DSH runner in the same profile. The original CLI and plugin entry points remain available for older integrations.
+
+For a custom icon include `assets/skill.png` in the package. Use a square PNG (192 px recommended, up to 512 px on either axis and 128 KiB). An absent or invalid icon uses the generic package symbol. No new manifest field is required.
+
+See the [integration guide in Chinese](docs/usage.md), the [package protocol](docs/package-protocol.md), and the [manifest schema](schemas/1.0.0/vulcan-skill.schema.json).
 
 ## License
 

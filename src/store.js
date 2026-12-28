@@ -3,9 +3,8 @@ import path from 'node:path'
 import semver from 'semver'
 import { extractTar, registryArchive } from './archive.js'
 import { loadPackage, PROTOCOL_VERSION } from './manifest.js'
-import { atomicJson, defaultHome, MAX_PACKAGE_BYTES, parseJson, registryUrl, SkillError, treeDigest, withLock } from './support.js'
+import { atomicJson, defaultHome, MAX_PACKAGE_BYTES, parseJson, registries, registryUrl, SkillError, treeDigest, withLock } from './support.js'
 
-const DEFAULT_REGISTRY = 'https://registry.npmjs.org/'
 const NPM_SPEC = /^npm:((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*)@([^@]+)$/
 
 // Return a package's selected mode without consulting inherited object keys.
@@ -29,7 +28,7 @@ export class SkillStore {
     try {
       state = parseJson(await readFile(this.stateFile, 'utf8'), this.stateFile)
     } catch (error) {
-      if (error.code === 'ENOENT') return { format: 1, registry: DEFAULT_REGISTRY, skills: {} }
+      if (error.code === 'ENOENT') return { format: 1, registry: registries.npm, skills: {} }
       throw error
     }
     if (state?.format !== 1 || typeof state.registry !== 'string' || !state.skills || Array.isArray(state.skills) ||
