@@ -123,7 +123,7 @@ async function nativeFixture(t) {
   for (const name of [file, ripgrep, 'bindings/koffi/src/koffi/index.mjs',
     'bindings/koffi/src/koffi/src/static.js', binding + '/index.js', binding + '/stub/koffi.node']) await put(payload, name)
   const ffiVersion = '0.2.1'
-  async function pack(version, overrides = {}, native = {}) {
+  async function pack(version, overrides = {}, native = {}, name = packageName(codekit)) {
     const vulcanSkills = { id: codekit.id, format: 'openvulcan.native', manifestVersion: '0.1.0',
       protocol: 1, engines: { vulcanSkills: '>=0.1.0' }, driver: codekit.driver, requires: ['workspace'], platforms: [...codekit.targets] }
     const manifest = {
@@ -143,12 +143,12 @@ async function nativeFixture(t) {
       platforms[system] = sha(bytes)
     }
     await put(root, 'native/index.json', JSON.stringify({ ffiVersion, platforms }))
-    await put(root, 'package.json', JSON.stringify({ name: codekit.package, version, vulcanSkills }))
+    await put(root, 'package.json', JSON.stringify({ name, version, vulcanSkills }))
     await writeFile(path.join(root, 'vulcan-skill.json'), JSON.stringify(manifest))
     await create({ gzip: true, file: archive, cwd: home }, ['package'])
     const bytes = await readFile(archive)
     const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64')
-    const release = { id: codekit.id, name: packageName(codekit), vulcanSkills, version, integrity }
+    const release = { id: codekit.id, name, vulcanSkills, version, integrity }
     await writeFile(pin, JSON.stringify(release))
     return { bytes, release, manifest }
   }
@@ -260,6 +260,39 @@ test('native execution rechecks selection, arguments, tool mode and extracted by
   await assert.rejects(call({}, 'implicit'))
   await store.uninstall(id)
   await assert.rejects(call({}, 'implicit'))
+})
+
+test('scoped CodeKit stays readable, deduplicates aliases and switches only on upgrade', async t => {
+  const { store, pack, pin } = await nativeFixture(t)
+  const { id, compatibilityPackage: name } = codekit
+  const version = '1.0.0'
+  const { bytes, release } = await pack(version, {}, {}, name)
+  await rm(pin)
+  const tarball = 'https://registry.npmjs.org/compat.tgz'
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (url.href === tarball) return new Response(bytes)
+    return Response.json({ ...release, dist: { integrity: release.integrity, tarball } })
+  })
+  await assert.rejects(store.checkRelease(id))
+  const installed = await store.install('npm:' + name + '@' + version)
+  assert.equal(installed.source.name, name)
+  await store.setEnabled(id, false)
+  await store.setGuideMode(id, 'manual')
+  await store.setMode(id, 'repo_map', 'implicit')
+  const restarted = store.forRegistry('npm')
+  assert.equal((await restarted.open(installed)).manifest.version, version)
+  await assert.rejects(restarted.open({ ...installed, source: { ...installed.source, name: codekit.package } }))
+  await pack(version)
+  const same = await restarted.installOfficial(id, version)
+  assert.equal(same.digest, installed.digest)
+  assert.equal(same.source.name, name)
+  await pack('1.0.1')
+  const updated = await restarted.installOfficial(id, '1.0.1')
+  assert.equal(updated.source.name, codekit.package)
+  assert.equal(updated.enabled, false)
+  assert.equal(updated.guideMode, 'manual')
+  assert.deepEqual(updated.modes, { repo_map: 'implicit' })
+  assert.deepEqual(Object.keys((await restarted.state()).skills), [id])
 })
 
 test('manual official checks use the curated registry and upgrades retain disabled state and overrides', async t => {
@@ -439,7 +472,7 @@ test('first install fetches on demand and binds pins and downloads to one regist
   await assert.rejects(mirror.installLatest(codekit.id), { code: 'invalid_source' })
   assert.deepEqual((await store.state()).skills, {})
   assert.equal((await store.official()).find(item => item.id === codekit.id).version, undefined)
-  redirect = 'https://cdn.npmmirror.com/packages/%40openvulcan/vulcanskills-codekit/1.0.0/vulcanskills-codekit-1.0.0.tgz'
+  redirect = 'https://cdn.npmmirror.com/packages/vulcanskills-codekit/1.0.0/vulcanskills-codekit-1.0.0.tgz'
   const installed = await mirror.installLatest(codekit.id)
   assert.equal(installed.version, release.version)
   assert.equal(installed.enabled, true)

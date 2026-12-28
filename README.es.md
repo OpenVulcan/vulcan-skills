@@ -8,7 +8,7 @@
 
 Node.js · Python · CodeKit · DeepSeek Harness
 
-[![npm](https://img.shields.io/npm/v/%40openvulcan%2Fvulcanskills)](https://www.npmjs.com/package/@openvulcan/vulcanskills)
+[![npm](https://img.shields.io/npm/v/vulcanskills)](https://www.npmjs.com/package/vulcanskills)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Issues](https://img.shields.io/github/issues/OpenVulcan/vulcan-skills)](https://github.com/OpenVulcan/vulcan-skills/issues)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/OpenVulcan/vulcan-skills/pulls)
@@ -69,10 +69,10 @@ Ambas llamadas devuelven `hello`. El valor de `runtime` es `node` en la primera 
 ## Integrar el entorno de ejecución
 
 ```sh
-npm install @openvulcan/vulcanskills
+npm install vulcanskills
 ```
 
-Importa `@openvulcan/vulcanskills/core` para gestionar el catálogo, la instalación, el registro y la ejecución. Distribuye `node-worker.mjs` y `python-worker.py` junto al entorno compilado. El anfitrión aísla las sesiones y los procesos, autoriza los parches y almacena los resultados. Consulta la [guía de integración en chino](docs/usage.md).
+Importa `vulcanskills/core` para gestionar el catálogo, la instalación, el registro y la ejecución. Distribuye `node-worker.mjs` y `python-worker.py` junto al entorno compilado. El anfitrión aísla las sesiones y los procesos, autoriza los parches y almacena los resultados. Consulta la [guía de integración en chino](docs/usage.md).
 
 ## Contribuir
 

@@ -1,6 +1,6 @@
 {
-  "name": "@openvulcan/vulcanskills",
-  "version": "0.1.1",
+  "name": "vulcanskills",
+  "version": "0.1.2",
   "description": "VulcanSkills runtime, package management, native drivers and DSH integration",
   "repository": {
     "type": "git",
@@ -57,7 +57,8 @@
     "vulcan-skills"
   ],
   "scripts": {
-    "test": "node --test"
+    "test": "node --test",
+    "pack:both": "node scripts/pack.mjs"
   },
   "dependencies": {
     "ajv": "^8.20.0",

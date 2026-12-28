@@ -5,7 +5,7 @@ import { extractTar, registryArchive } from './archive.js'
 import { loadPackage, PROTOCOL_VERSION } from './manifest.js'
 import { atomicJson, defaultHome, installReporter, MAX_PACKAGE_BYTES, parseJson, registries, registryUrl, SkillError, treeDigest, withLock } from './support.js'
 
-const NPM_SPEC = /^npm:((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*)@([^@]+)$/
+export const NPM_SPEC = /^npm:((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*)@([^@]+)$/
 
 // Return a package's selected mode without consulting inherited object keys.
 // 返回包内工具的生效模式，排除对象继承字段。

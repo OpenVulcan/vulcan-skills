@@ -1,6 +1,6 @@
 # VulcanSkills 技能包协议 v1
 
-本文定义 VulcanSkills `0.1.1` 实现的技能包协议 `1.0.0`，供基于 DSH 分支的 Vulcan Code 和 `dsh-vulcancode` 共用。安装与宿主接入见[使用文档](usage.md)。进程通信和 Worker 池属于宿主实现。
+本文定义 VulcanSkills `0.1.2` 实现的技能包协议 `1.0.0`，供基于 DSH 分支的 Vulcan Code 和 `dsh-vulcancode` 共用。安装与宿主接入见[使用文档](usage.md)。进程通信和 Worker 池属于宿主实现。
 
 ## 版本与兼容
 

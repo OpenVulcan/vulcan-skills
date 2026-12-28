@@ -7,10 +7,10 @@ import Ajv from 'ajv/dist/2020.js'
 import semver from 'semver'
 import { extractTar, registryArchive } from './archive.js'
 import { isPackageIdentity } from './manifest.js'
-import { SkillStore, toolMode } from './store.js'
+import { NPM_SPEC, SkillStore, toolMode } from './store.js'
 import { download, installReporter, registries, MAX_PACKAGE_BYTES, packageFile, parseJson, treeDigest } from './support.js'
 import entries from './official.json' with { type: 'json' }
-import { packageName, legacyProtocol, target } from './platform.mjs'
+import { packageName, officialNames, legacyProtocol, target } from './platform.mjs'
 import { guideModes, packageGuideMode } from './skill-guides.js'
 
 const hash = bytes => 'sha512-' + createHash('sha512').update(bytes).digest('base64')
@@ -23,7 +23,7 @@ const check = (condition, reason) => { if (!condition) throw new Error(reason) }
 // Official names, privileges and platform bindings come from the host, never from user metadata.
 // 官方身份、权限和平台绑定只由宿主清单决定，不能由用户导入的元数据声明。
 function offer(entry, value) {
-  check(value.name === packageName(entry) && isPackageIdentity(entry.id, value.version)
+  check(officialNames(entry).includes(value.name) && isPackageIdentity(entry.id, value.version)
     && /^sha512-[a-zA-Z0-9+/]{86}==$/.test(value.integrity), 'Invalid official skill release.')
   checkCompatibility(value.vulcanSkills, entry)
   return { name: value.name, version: value.version, integrity: value.integrity, vulcanSkills: value.vulcanSkills }
@@ -123,32 +123,35 @@ export class ManagedSkills extends SkillStore {
 
   // Only an explicit check may look up a release. Install pins the displayed version and integrity.
   // 仅用户点击检查时查询官方源，安装固定到已展示的版本和摘要。
-  async checkRelease(id, signal, version = 'latest') {
+  async checkRelease(id, signal, version = 'latest', requestedName) {
     const entry = catalog.get(id)
     check(entry?.targets.includes(target), 'Unknown official skill or unsupported platform.')
     check(version === 'latest' || isPackageIdentity(id, version), 'Use an exact official skill version.')
-    const url = new URL(encodeURIComponent(packageName(entry)) + '/' + encodeURIComponent(version), this.registry)
+    const name = requestedName ?? packageName(entry)
+    check(officialNames(entry).includes(name), 'Unsupported official package name.')
+    const url = new URL(encodeURIComponent(name) + '/' + encodeURIComponent(version), this.registry)
     const metadata = parseJson((await download(url, 1024 * 1024, signal)).toString(), 'npm release')
     const release = offer(entry, {
       name: metadata.name, version: metadata.version, integrity: metadata.dist?.integrity, vulcanSkills: metadata.vulcanSkills,
     })
+    check(release.name === name, 'Registry returned a different package.')
     check(version === 'latest' || release.version === version, 'Registry returned a different version.')
     const previous = await this.available(entry)
-    if (previous && previous.version === release.version) {
+    if (previous && previous.version === release.version && previous.name === release.name) {
       check(previous.integrity === release.integrity, 'Official version changed contents.')
-    } else if (!previous || semver.gt(release.version, previous.version)) {
+    } else if (!previous || semver.gte(release.version, previous.version)) {
       this.offers.set(id, release)
     }
   }
 
-  #beginOfficial(id, options) {
+  #beginOfficial(id, options, requestedName) {
     const entry = catalog.get(id)
     check(entry?.targets.includes(target), 'Unknown official skill or unsupported platform.')
     check(!this.bundles.includes(entry.legacy), 'Remove the legacy DSH plugin and restart first.')
     // Version 0.1.0 accepted a bare AbortSignal in place of install options.
     // 兼容 0.1.0 直接传入 AbortSignal 的调用方式。
     const { signal, onProgress } = options instanceof AbortSignal ? { signal: options } : options ?? {}
-    return { entry, signal, report: installReporter(packageName(entry), signal, onProgress) }
+    return { entry, signal, report: installReporter(requestedName ?? packageName(entry), signal, onProgress) }
   }
 
   /** @param {OfficialInstallOptions} [options] */
@@ -182,13 +185,19 @@ export class ManagedSkills extends SkillStore {
       report?.({ phase: 'extract' })
       await extractTar(archive, stage, 'package')
       report?.({ phase: 'validate' })
-      const pkg = await loadNative(await realpath(stage), entry, version, { release })
+      const pkg = await loadNative(await realpath(stage), { ...entry, package: release.name }, version, { release })
       if (process.platform !== 'win32') await chmod(pkg.executable, 0o755)
       const digest = await treeDigest(stage)
       const root = this.generation(id, version)
       return await this.mutate(async state => {
         const old = state.skills[id]
         if (old?.source.kind === 'official' && old.version === version && old.source.integrity) {
+          // Alias archives have different hashes. Keep the validated generation for the same version.
+          // 同版本的长短包摘要不同。校验并保留已装代次，不替换现有内容。
+          if (old.source.name !== release.name && officialNames(entry).includes(old.source.name)) {
+            await this.open(old)
+            return old
+          }
           check(old.source.integrity === release.integrity, 'Official version changed contents.')
         }
         check(!old || (old.source.kind === 'official' && !semver.lt(version, old.version)), 'Skill conflict or downgrade.')
@@ -226,18 +235,21 @@ export class ManagedSkills extends SkillStore {
 
   async install(source, registryOverride, options = {}) {
     if (source.startsWith('npm:')) {
-      const entry = entries.find(item => source.startsWith('npm:' + packageName(item) + '@'))
+      const spec = NPM_SPEC.exec(source)
+      const name = spec?.[1]
+      const entry = entries.find(item => officialNames(item).includes(name))
       if (entry) {
-        const version = source.slice(source.lastIndexOf('@') + 1)
-        check(isPackageIdentity(entry.id, version), 'Use an exact official skill version.')
+        const version = spec[2]
+        check(spec[0] === source && isPackageIdentity(entry.id, version), 'Use an exact official skill version.')
         const { expected, signal } = options
         check(!expected || (expected.id === entry.id && expected.version === version), 'Unexpected skill identity.')
-        const operation = this.#beginOfficial(entry.id, options)
-        if ((await this.available(entry))?.version === version) return this.#installRelease(operation, version)
+        const operation = this.#beginOfficial(entry.id, options, name)
+        const current = await this.available(entry)
+        if (current?.name === name && current.version === version) return this.#installRelease(operation, version)
         // An exact locator must not replace the release shown to other callers.
         // 精确版本的手工安装不改写其他调用方看到的更新版本。
         const exact = this.forRegistry(this.source)
-        await exact.checkRelease(entry.id, signal, version)
+        await exact.checkRelease(entry.id, signal, version, name)
         return exact.#installRelease(operation, version)
       }
     }
@@ -296,17 +308,17 @@ export class ManagedSkills extends SkillStore {
     const legacy = !!entry?.legacyPackage && record.source.name === entry.legacyPackage + '-' + target
       && record.protocol === legacyProtocol
     check(entry?.targets.includes(target) && record.source.target === target
-      && (legacy || record.source.name === packageName(entry)), 'Unsupported installed native package.')
+      && (legacy || officialNames(entry).includes(record.source.name)), 'Unsupported installed native package.')
     check(!this.bundles.includes(entry.legacy), 'Remove the legacy DSH plugin and restart first.')
     const root = await realpath(this.generation(record.id, record.version))
     // Always recheck disk bytes. Only reuse the compiled schemas of that exact generation.
     // 每次核对落盘内容，只复用同一代次已编译的参数校验器。
     check(await treeDigest(root) === record.digest, 'Native package contents changed.')
     const cache = this.validated.get(record.id)
-    const pkg = cache?.digest === record.digest && cache.pkg.root === root && cache.legacy === legacy
-      ? cache.pkg : await loadNative(root, entry, record.version, { legacy })
+    const pkg = cache?.digest === record.digest && cache.pkg.root === root && cache.name === record.source.name
+      ? cache.pkg : await loadNative(root, { ...entry, package: record.source.name }, record.version, { legacy })
     check(record.protocol === pkg.manifest.protocol, 'Installed native protocol changed.')
-    this.validated.set(record.id, { digest: record.digest, pkg, legacy })
+    this.validated.set(record.id, { digest: record.digest, pkg, name: record.source.name })
     return pkg
   }
 

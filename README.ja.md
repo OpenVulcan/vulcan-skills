@@ -8,7 +8,7 @@
 
 Node.js · Python · CodeKit · DeepSeek Harness
 
-[![npm](https://img.shields.io/npm/v/%40openvulcan%2Fvulcanskills)](https://www.npmjs.com/package/@openvulcan/vulcanskills)
+[![npm](https://img.shields.io/npm/v/vulcanskills)](https://www.npmjs.com/package/vulcanskills)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Issues](https://img.shields.io/github/issues/OpenVulcan/vulcan-skills)](https://github.com/OpenVulcan/vulcan-skills/issues)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/OpenVulcan/vulcan-skills/pulls)
@@ -69,10 +69,10 @@ node src/cli.js run openvulcan.echo python_echo --args '{"text":"hello"}'
 ## ランタイムを組み込む
 
 ```sh
-npm install @openvulcan/vulcanskills
+npm install vulcanskills
 ```
 
-`@openvulcan/vulcanskills/core` からカタログ、インストール、登録、実行の機能を利用できます。ビルド時に `node-worker.mjs` と `python-worker.py` をコンパイル済みランタイムと同じディレクトリに配置してください。セッションの分離、プロセスのサンドボックス化、パッチの承認、結果の保存はホストが担当します。[統合ガイド（中国語）](docs/usage.md)も参照してください。
+`vulcanskills/core` からカタログ、インストール、登録、実行の機能を利用できます。ビルド時に `node-worker.mjs` と `python-worker.py` をコンパイル済みランタイムと同じディレクトリに配置してください。セッションの分離、プロセスのサンドボックス化、パッチの承認、結果の保存はホストが担当します。[統合ガイド（中国語）](docs/usage.md)も参照してください。
 
 ## 開発への参加
 

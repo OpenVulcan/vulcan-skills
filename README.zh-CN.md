@@ -8,7 +8,7 @@
 
 Node.js · Python · CodeKit · DeepSeek Harness
 
-[![npm](https://img.shields.io/npm/v/%40openvulcan%2Fvulcanskills)](https://www.npmjs.com/package/@openvulcan/vulcanskills)
+[![npm](https://img.shields.io/npm/v/vulcanskills)](https://www.npmjs.com/package/vulcanskills)
 [![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
 [![Issues](https://img.shields.io/github/issues/OpenVulcan/vulcan-skills)](https://github.com/OpenVulcan/vulcan-skills/issues)
 [![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](https://github.com/OpenVulcan/vulcan-skills/pulls)
@@ -67,10 +67,10 @@ node src/cli.js run openvulcan.echo python_echo --args '{"text":"hello"}'
 ## 嵌入运行时
 
 ```sh
-npm install @openvulcan/vulcanskills
+npm install vulcanskills
 ```
 
-通过 `@openvulcan/vulcanskills/core` 接入技能目录、安装、注册和执行。构建时将 `node-worker.mjs` 和 `python-worker.py` 放在编译后的运行时旁。宿主负责会话隔离、进程沙箱、补丁审批和结果存储。详见[使用与接入](docs/usage.md)。
+通过 `vulcanskills/core` 接入技能目录、安装、注册和执行。构建时将 `node-worker.mjs` 和 `python-worker.py` 放在编译后的运行时旁。宿主负责会话隔离、进程沙箱、补丁审批和结果存储。详见[使用与接入](docs/usage.md)。
 
 ## 参与贡献
 
