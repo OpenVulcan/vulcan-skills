@@ -3,7 +3,7 @@ import path from 'node:path'
 import semver from 'semver'
 import { extractTar, registryArchive } from './archive.js'
 import { loadPackage, PROTOCOL_VERSION } from './manifest.js'
-import { atomicJson, defaultHome, MAX_PACKAGE_BYTES, parseJson, registries, registryUrl, SkillError, treeDigest, withLock } from './support.js'
+import { atomicJson, defaultHome, installReporter, MAX_PACKAGE_BYTES, parseJson, registries, registryUrl, SkillError, treeDigest, withLock } from './support.js'
 
 const NPM_SPEC = /^npm:((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*)@([^@]+)$/
 
@@ -53,11 +53,9 @@ export class SkillStore {
    * @returns {Promise<object>} The committed installed package record.
    */
   async install(source, registryOverride, { signal, onProgress, expected } = {}) {
-    signal?.throwIfAborted()
     const spec = NPM_SPEC.exec(source)
     const packageName = spec?.[1] ?? path.basename(source)
-    const report = onProgress === undefined ? undefined : event => { onProgress({ packageName, ...event }) }
-    report?.({ phase: 'resolve' })
+    const report = installReporter(packageName, signal, onProgress)
     await mkdir(this.home, { recursive: true })
     const stage = await mkdtemp(path.join(this.home, '.install-'))
     try {

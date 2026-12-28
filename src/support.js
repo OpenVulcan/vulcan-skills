@@ -50,6 +50,19 @@ export function registryUrl(value) {
   return url
 }
 
+// Start one progress sequence per install, including any registry lookup before the download.
+// 每次安装只启动一次进度通知，下载前查询版本也包含在内。
+export function installReporter(packageName, signal, onProgress) {
+  signal?.throwIfAborted()
+  if (onProgress === undefined) return
+  const report = event => {
+    onProgress({ packageName, ...event })
+    signal?.throwIfAborted()
+  }
+  report({ phase: 'resolve' })
+  return report
+}
+
 /**
  * Read an HTTP response within its byte budget and optionally report observed body bytes.
  * 在字节限额内读取 HTTP 响应，并可报告已收到的响应体字节。

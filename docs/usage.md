@@ -1,11 +1,11 @@
-# VulcanSkills 0.1.0 使用与接入
+# VulcanSkills 0.1.1 使用与接入
 
 ## 管理技能
 
 使用 Node.js 24 或更高版本。可以从 npm 安装独立命令行工具。
 
 ```sh
-npm install -g @openvulcan/vulcanskills@0.1.0
+npm install -g @openvulcan/vulcanskills@0.1.1
 vulcan-skills --help
 ```
 
@@ -38,21 +38,32 @@ node src/cli.js install ./my-skill-1.2.3.tgz
 
 `registry` 管理默认 npm 源。`install --registry <url>` 只覆盖本次技能包下载，生产依赖继续使用默认源。安装器要求精确版本并校验 Registry 公布的 SHA-512。Node 生产依赖由 pnpm 读取锁文件，Python 生产依赖由 uv 从 PyPI 锁定的 Wheel 安装。
 
-宿主可通过 `SkillStore.install(source, registry, { signal, onProgress })` 订阅安装进度。每个事件包含 `packageName` 和 `phase`，阶段为解析、下载、校验归档、解包、复制本地目录、校验技能和写入目录中的实际经过项。下载事件返回 `receivedBytes` 与 `totalBytes`。分块传输或响应编码使长度不可比较时，`totalBytes` 为 `null`，界面应显示正在下载。收到安装回执后再标记完成。取消未完成的下载不会注册技能。
+宿主可用同一组选项订阅普通技能和官方技能的进度。以下调用分别用于手动安装、首次安装官方技能，以及更新到已检查的版本。
+
+```js
+const options = { signal, onProgress }
+await store.install(source, registry, options)
+await store.installLatest(id, options)
+await store.installOfficial(id, version, options)
+```
+
+后两个方法由 `ManagedSkills` 提供，仍支持直接传入 `AbortSignal`。更新前通过 `checkRelease(id, signal)` 查询可用版本，让用户确认后再调用 `installOfficial`。每次安装单独接收同步回调，事件包含 `packageName` 和 `phase`。按实际执行过程报告 `resolve`、`download` 或 `copy`、`verify`、`extract`、`validate`、`publish`。
+
+`download` 事件返回已下载的归档字节数 `receivedBytes` 和总大小 `totalBytes`。总大小未知或响应编码使长度不可比较时，`totalBytes` 为 `null`，此时只显示已下载量。`publish` 表示开始写入，收到安装回执后再标记完成。取消未完成的下载不会注册技能。
 
 ## 接入兼容的 DSH profile
 
 已启用 OpenVulcan 内置 VulcanSkills 的 profile 无需再安装独立运行器，避免重复注册工具。单独接入时可以直接安装 npm 包。
 
 ```sh
-dsh plugin --profile web add @openvulcan/vulcanskills@0.1.0
+dsh plugin --profile web add @openvulcan/vulcanskills@0.1.1
 ```
 
 本地开发也可以在源码目录打包，把生成的 `.tgz` 安装到实际使用的 profile。
 
 ```sh
 npm pack
-dsh plugin --profile web add ./openvulcan-vulcanskills-0.1.0.tgz
+dsh plugin --profile web add ./openvulcan-vulcanskills-0.1.1.tgz
 dsh --profile web
 ```
 
@@ -72,6 +83,6 @@ dsh --profile web
 
 ## 运行时
 
-0.1.0 统一使用 Node.js `24.18.0`、CPython `3.14.6`、pnpm `11.11.0` 和 uv `0.12.10`。解释器首次按需下载，同一份发行版中的技能共享解释器，每个技能使用自己的锁定依赖环境。TypeScript 入口须构建成 ESM 后打包。
+0.1.1 统一使用 Node.js `24.18.0`、CPython `3.14.6`、pnpm `11.11.0` 和 uv `0.12.10`。解释器首次按需下载，同一份发行版中的技能共享解释器，每个技能使用自己的锁定依赖环境。TypeScript 入口须构建成 ESM 后打包。
 
 Worker 按技能版本、语言、依赖环境、工作目录与宿主会话策略隔离，空闲时回收。取消会终止当前 Worker，后续调用重新分配。第一版的管理入口是 CLI，源码提供可加载的 DSH bundle。

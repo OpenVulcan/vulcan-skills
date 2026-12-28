@@ -8,7 +8,7 @@ import semver from 'semver'
 import { extractTar, registryArchive } from './archive.js'
 import { isPackageIdentity } from './manifest.js'
 import { SkillStore, toolMode } from './store.js'
-import { download, registries, MAX_PACKAGE_BYTES, packageFile, parseJson, treeDigest } from './support.js'
+import { download, installReporter, registries, MAX_PACKAGE_BYTES, packageFile, parseJson, treeDigest } from './support.js'
 import entries from './official.json' with { type: 'json' }
 import { packageName, legacyProtocol, target } from './platform.mjs'
 import { guideModes, packageGuideMode } from './skill-guides.js'
@@ -17,6 +17,8 @@ const hash = bytes => 'sha512-' + createHash('sha512').update(bytes).digest('bas
 const catalog = new Map(entries.map(entry => [entry.id, entry]))
 const bundled = path.join(import.meta.dirname, 'official')
 const check = (condition, reason) => { if (!condition) throw new Error(reason) }
+
+/** @typedef {AbortSignal | {signal?: AbortSignal, onProgress?: (event: object) => void}} OfficialInstallOptions */
 
 // Official names, privileges and platform bindings come from the host, never from user metadata.
 // 官方身份、权限和平台绑定只由宿主清单决定，不能由用户导入的元数据声明。
@@ -139,29 +141,47 @@ export class ManagedSkills extends SkillStore {
     }
   }
 
-  async installLatest(id, signal) {
+  #beginOfficial(id, options) {
     const entry = catalog.get(id)
     check(entry?.targets.includes(target), 'Unknown official skill or unsupported platform.')
     check(!this.bundles.includes(entry.legacy), 'Remove the legacy DSH plugin and restart first.')
+    // Version 0.1.0 accepted a bare AbortSignal in place of install options.
+    // 兼容 0.1.0 直接传入 AbortSignal 的调用方式。
+    const { signal, onProgress } = options instanceof AbortSignal ? { signal: options } : options ?? {}
+    return { entry, signal, report: installReporter(packageName(entry), signal, onProgress) }
+  }
+
+  /** @param {OfficialInstallOptions} [options] */
+  async installLatest(id, options) {
+    const operation = this.#beginOfficial(id, options)
+    const { entry, signal } = operation
     check(!(await this.state()).skills[id], 'Already installed. Check for updates instead.')
     const pin = await this.available(entry)
     if (!pin) await this.checkRelease(id, signal)
-    return this.installOfficial(id, (await this.available(entry)).version, signal)
+    return this.#installRelease(operation, (await this.available(entry)).version)
   }
 
-  async installOfficial(id, version, signal, supplied) {
-    const entry = catalog.get(id)
-    check(entry?.targets.includes(target), 'Unknown official skill or unsupported platform.')
-    check(!this.bundles.includes(entry.legacy), 'Remove the legacy DSH plugin and restart first.')
+  /** @param {OfficialInstallOptions} [options] */
+  async installOfficial(id, version, options, supplied) {
+    return this.#installRelease(this.#beginOfficial(id, options), version, supplied)
+  }
+
+  async #installRelease({ entry, signal, report }, version, supplied) {
+    const { id } = entry
     const release = await this.available(entry)
     check(release && release.version === version, 'Refresh the official skill list before installation.')
+    signal?.throwIfAborted()
+    if (supplied == null && release.file) report?.({ phase: 'copy' })
     const archive = supplied ?? (release.file ? await readFile(release.file, { signal }) :
-      await registryArchive(release.name, version, this.registry, signal))
+      await registryArchive(release.name, version, this.registry, signal, report))
+    if (supplied != null || release.file) report?.({ phase: 'verify' })
     check(archive.length <= MAX_PACKAGE_BYTES && hash(archive) === release.integrity, 'Official archive integrity mismatch.')
     await mkdir(this.home, { recursive: true })
     const stage = await mkdtemp(path.join(this.home, '.native-'))
     try {
+      report?.({ phase: 'extract' })
       await extractTar(archive, stage, 'package')
+      report?.({ phase: 'validate' })
       const pkg = await loadNative(await realpath(stage), entry, version, { release })
       if (process.platform !== 'win32') await chmod(pkg.executable, 0o755)
       const digest = await treeDigest(stage)
@@ -173,6 +193,7 @@ export class ManagedSkills extends SkillStore {
         }
         check(!old || (old.source.kind === 'official' && !semver.lt(version, old.version)), 'Skill conflict or downgrade.')
         signal?.throwIfAborted()
+        report?.({ phase: 'publish' })
         await mkdir(path.dirname(root), { recursive: true })
         try {
           check(await treeDigest(root) === digest, 'Installed generation differs from this package.')
@@ -211,12 +232,13 @@ export class ManagedSkills extends SkillStore {
         check(isPackageIdentity(entry.id, version), 'Use an exact official skill version.')
         const { expected, signal } = options
         check(!expected || (expected.id === entry.id && expected.version === version), 'Unexpected skill identity.')
-        if ((await this.available(entry))?.version === version) return this.installOfficial(entry.id, version, signal)
+        const operation = this.#beginOfficial(entry.id, options)
+        if ((await this.available(entry))?.version === version) return this.#installRelease(operation, version)
         // An exact locator must not replace the release shown to other callers.
         // 精确版本的手工安装不改写其他调用方看到的更新版本。
         const exact = this.forRegistry(this.source)
         await exact.checkRelease(entry.id, signal, version)
-        return exact.installOfficial(entry.id, version, signal)
+        return exact.#installRelease(operation, version)
       }
     }
     if (source.endsWith('.tgz') && !source.startsWith('npm:')) {
@@ -229,7 +251,7 @@ export class ManagedSkills extends SkillStore {
         if (release?.integrity !== integrity) continue
         const { expected } = options
         check(!expected || (expected.id === entry.id && expected.version === release.version), 'Unexpected skill identity.')
-        return this.installOfficial(entry.id, release.version, options.signal, bytes)
+        return this.installOfficial(entry.id, release.version, options, bytes)
       }
     }
     return super.install(source, registryOverride, options)

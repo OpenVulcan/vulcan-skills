@@ -155,6 +155,64 @@ async function nativeFixture(t) {
   return { store, home, pack, archive, pin, root }
 }
 
+test('official downloads report package bytes and stages for first install, update and exact npm sources', async t => {
+  const { store, pack, pin } = await nativeFixture(t)
+  const { id } = codekit
+  let bytes, release
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (!url.pathname.endsWith('.tgz')) {
+      return Response.json({ ...release, dist: { integrity: release.integrity, tarball: url.origin + '/skill.tgz' } })
+    }
+    const headers = release.version === '1.0.0' ? { 'Content-Length': String(bytes.length) } : {}
+    return new Response(new ReadableStream({ start(controller) {
+      controller.enqueue(bytes.subarray(0, 100))
+      controller.enqueue(bytes.subarray(100))
+      controller.close()
+    } }), { headers })
+  })
+  for (const version of ['1.0.0', '1.1.0', '1.2.0']) {
+    ;({ bytes, release } = await pack(version))
+    await rm(pin)
+    const events = []
+    const options = { onProgress: event => events.push(event) }
+    let record
+    if (version === '1.0.0') record = await store.installLatest(id, options)
+    else if (version === '1.1.0') {
+      await store.checkRelease(id)
+      record = await store.installOfficial(id, version, options)
+    } else record = await store.install('npm:' + release.name + '@' + version, undefined, options)
+    assert.equal(record.version, version)
+    assert(events.every(event => event.packageName === release.name))
+    assert.deepEqual(events.filter(event => event.phase !== 'download').map(event => event.phase),
+      ['resolve', 'verify', 'extract', 'validate', 'publish'])
+    const chunks = events.filter(event => event.phase === 'download')
+    assert.deepEqual(chunks.map(event => event.receivedBytes), [0, 100, bytes.length])
+    assert(chunks.every(event => event.totalBytes === (version === '1.0.0' ? bytes.length : null)))
+  }
+})
+
+test('offline native progress covers the real stages and aborting an update preserves the current install', async t => {
+  const { store, pack, archive } = await nativeFixture(t)
+  const { id } = codekit
+  await pack('1.0.0')
+  await assert.rejects(store.installLatest(id, AbortSignal.abort()), { name: 'AbortError' })
+  const phases = []
+  const options = { onProgress: event => phases.push(event.phase) }
+  const before = await store.installLatest(id, options)
+  assert.deepEqual(phases, ['resolve', 'copy', 'verify', 'extract', 'validate', 'publish'])
+  await pack('1.1.0')
+  await assert.rejects(store.installOfficial(id, '1.1.0', AbortSignal.abort()), { name: 'AbortError' })
+  const controller = new AbortController()
+  await assert.rejects(store.installOfficial(id, '1.1.0', {
+    signal: controller.signal,
+    onProgress(event) { if (event.phase === 'publish') controller.abort() },
+  }), { name: 'AbortError' })
+  assert.deepEqual((await store.state()).skills[id], before)
+  phases.length = 0
+  await store.install(archive, undefined, options)
+  assert.deepEqual(phases, ['resolve', 'verify', 'extract', 'validate', 'publish'])
+})
+
 test('official native skills are pinned to the platform, driver, identity and exact archive', async t => {
   const { store, home, pack, archive, root } = await nativeFixture(t)
   const { id, legacy } = codekit
