@@ -1,11 +1,11 @@
-# VulcanSkills 0.1.2 使用与接入
+# VulcanSkills 0.1.3 使用与接入
 
 ## 管理技能
 
 使用 Node.js 24 或更高版本。可以从 npm 安装独立命令行工具。
 
 ```sh
-npm install -g vulcanskills@0.1.2
+npm install -g vulcanskills@0.1.3
 vulcan-skills --help
 ```
 
@@ -66,7 +66,7 @@ await store.install(source, registry, { signal, onProgress, plan })
 已启用 OpenVulcan 内置 VulcanSkills 的 profile 无需再安装独立运行器，避免重复注册工具。单独接入时可以直接安装 npm 包。
 
 ```sh
-dsh plugin --profile web add vulcanskills@0.1.2
+dsh plugin --profile web add vulcanskills@0.1.3
 ```
 
 新安装使用 `vulcanskills`。原有 `@openvulcan/vulcanskills` 用户可在同名包升级，两者只选一个。官方 CodeKit 默认使用 `vulcanskills-codekit`，已有组织包会在用户确认更新时切换，保留开关、指引和工具偏好。
@@ -75,7 +75,7 @@ dsh plugin --profile web add vulcanskills@0.1.2
 
 ```sh
 npm run pack:both
-dsh plugin --profile web add ./dist/vulcanskills-0.1.2.tgz
+dsh plugin --profile web add ./dist/vulcanskills-0.1.3.tgz
 dsh --profile web
 ```
 
@@ -95,6 +95,6 @@ dsh --profile web
 
 ## 运行时
 
-0.1.2 统一使用 Node.js `24.18.0`、CPython `3.14.6`、pnpm `11.11.0` 和 uv `0.12.10`。解释器首次按需下载，同一份发行版中的技能共享解释器，每个技能使用自己的锁定依赖环境。TypeScript 入口须构建成 ESM 后打包。
+0.1.3 统一使用 Node.js `24.18.0`、CPython `3.14.6`、pnpm `11.11.0` 和 uv `0.12.10`。解释器首次按需下载，同一份发行版中的技能共享解释器，每个技能使用自己的锁定依赖环境。TypeScript 入口须构建成 ESM 后打包。
 
 Worker 按技能版本、语言、依赖环境、工作目录与宿主会话策略隔离，空闲时回收。取消会终止当前 Worker，后续调用重新分配。第一版的管理入口是 CLI，源码提供可加载的 DSH bundle。

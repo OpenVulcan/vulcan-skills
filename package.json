@@ -1,6 +1,6 @@
 {
   "name": "vulcanskills",
-  "version": "0.1.2",
+  "version": "0.1.3",
   "description": "VulcanSkills runtime, package management, native drivers and DSH integration",
   "repository": {
     "type": "git",
@@ -42,8 +42,7 @@
     "schemas",
     "docs",
     "examples",
-    "cordis.patch.yml",
-    "README.*.md"
+    "cordis.patch.yml"
   ],
   "dsh": {
     "bundle": {
