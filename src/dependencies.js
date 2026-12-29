@@ -2,10 +2,11 @@ import { createHash } from 'node:crypto'
 import { cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import semver from 'semver'
-import { parse as parseYaml } from 'yaml'
-import { parse as parseToml } from 'smol-toml'
+import { parse as parseYaml, stringify as stringifyYaml } from 'yaml'
+import { parse as parseToml, stringify as stringifyToml } from 'smol-toml'
 import { childEnvironment, runCommand } from './process.js'
-import { atomicJson, parseJson, registryUrl, SkillError, withLock } from './support.js'
+import { atomicJson, networkTimeout, parseJson, registries, registryUrl, SkillError, withLock } from './support.js'
+import { mirrors } from './downloads.js'
 import { Toolchain, TOOLCHAIN } from './toolchain.js'
 
 // Match a dependency URL against the host-approved source boundary.
@@ -17,7 +18,7 @@ function sourceAllowed(value, registry) {
 
 // Check Node project declarations before the pinned package manager reads them.
 // 在固定版本的包管理器读取 Node 项目前检查依赖声明。
-function validateNode(packageJson, lock, registry) {
+function nodeLock(packageJson, lock, registry, managed) {
   const manifest = parseJson(packageJson, 'node/package.json')
   if (manifest.engines?.node && !semver.satisfies(TOOLCHAIN.node, manifest.engines.node)) {
     throw new SkillError('incompatible_runtime', `Node ${TOOLCHAIN.node} does not satisfy ${manifest.engines.node}.`)
@@ -37,7 +38,16 @@ function validateNode(packageJson, lock, registry) {
     Object.keys(parsed.importers).length !== 1 || !Object.hasOwn(parsed.importers, '.') || parsed.patchedDependencies) {
     throw new SkillError('invalid_dependencies', 'The lockfile must describe one registry-backed project.')
   }
+  let rewritten = false
   for (const [name, item] of Object.entries(parsed.packages ?? {})) {
+    // Resolve ordinary npm artifacts by their pinned name and integrity at the selected registry.
+    // 普通 npm 依赖按锁定包名和摘要从当前源解析，不跟随锁文件切回原站。
+    const tarball = item?.resolution?.tarball
+    if (managed && tarball && !sourceAllowed(tarball, registry) &&
+      Object.values(registries).some(url => sourceAllowed(tarball, new URL(url)))) {
+      delete item.resolution.tarball
+      rewritten = true
+    }
     if (!/^(?:@[\w.-]+\/)?[\w.-]+@\d+\.\d+\.\d+(?:[-+][\w.-]+)*$/.test(name) ||
       item.resolution?.type || !/^sha(?:256|384|512)-[A-Za-z0-9+/]+={0,2}$/.test(item.resolution?.integrity) ||
       (item.resolution.tarball && !sourceAllowed(item.resolution.tarball, registry))) {
@@ -54,11 +64,12 @@ function validateNode(packageJson, lock, registry) {
     }
     if (value && typeof value === 'object') queue.push(...Object.values(value))
   }
+  return rewritten ? stringifyYaml(parsed) : lock
 }
 
 // Require pinned wheels from the supported Python index before invoking uv.
 // 调用 uv 前，要求依赖为受支持 Python 索引中的锁定 Wheel。
-function validatePython(project, lock) {
+function pythonLock(project, lock, mirror) {
   const manifest = parseToml(project)
   if (manifest.tool?.uv || manifest['dependency-groups']) throw new SkillError('invalid_dependencies', 'Publish a standalone Python project with production dependencies.')
   const dependencies = [...(manifest.project?.dependencies ?? []), ...Object.values(manifest.project?.['optional-dependencies'] ?? {}).flat()]
@@ -74,11 +85,17 @@ function validatePython(project, lock) {
     if (source?.registry !== 'https://pypi.org/simple' && source?.registry !== 'https://pypi.org/simple/') {
       throw new SkillError('invalid_dependencies', `Unsupported Python source: ${item.name}`)
     }
-    if (!item.wheels?.length || item.wheels.some(wheel =>
-      new URL(wheel.url).origin !== 'https://files.pythonhosted.org' || !/^sha256:[0-9a-f]{64}$/.test(wheel.hash))) {
+    const artifacts = [...(item.wheels ?? []), ...(item.sdist ? [item.sdist] : [])]
+    if (!item.wheels?.length || artifacts.some(file =>
+      !sourceAllowed(file.url, new URL('https://files.pythonhosted.org/packages/')) || !/^sha256:[0-9a-f]{64}$/.test(file.hash))) {
       throw new SkillError('invalid_dependencies', `Python dependency lacks registry-provided wheels: ${item.name}`)
     }
+    if (mirror) {
+      source.registry = mirrors.pypi + '/simple'
+      for (const file of artifacts) file.url = mirrors.pypi + new URL(file.url).pathname
+    }
   }
+  return mirror ? stringifyToml(parsed) : lock
 }
 
 // Prepare and cache exact package imports using the distribution's shared toolchain.
@@ -91,11 +108,12 @@ export class Environments {
 
   // Build one language environment and return its executable and package code root.
   // 准备一种语言的环境并返回解释器和包代码目录。
-  async resolve(pkg, language, registryValue, signal) {
+  async resolve(pkg, language, registryValue, signal, plan) {
     const declaration = pkg.manifest.runtimes[language]
-    const interpreter = await this.toolchain[language](signal)
+    const interpreter = await this.toolchain[language](signal, plan)
     if (declaration.dependencies === 'none') return { interpreter, root: pkg.root }
-    const registry = registryUrl(registryValue)
+    const resource = language === 'node' ? 'npm' : 'pypi'
+    const registry = registryUrl(plan ? registries[plan.preferred(resource)] : registryValue)
     const identity = createHash('sha256').update(JSON.stringify([pkg.record.digest, language, TOOLCHAIN, registry.href, process.platform, process.arch])).digest('hex')
     const directory = path.join(this.home, 'environments', identity)
     const lock = path.join(this.home, 'environment-locks', identity)
@@ -122,27 +140,33 @@ export class Environments {
       const frozen = await readFile(path.join(canonical, lockfile), 'utf8')
       await mkdir(projectRoot)
       await writeFile(path.join(projectRoot, config), project)
-      await writeFile(path.join(projectRoot, lockfile), frozen)
-      if (language === 'node') {
-        validateNode(project, frozen, registry)
-        const pnpm = await this.toolchain.pnpm(signal)
-        const userConfig = path.join(directory, 'registry.npmrc')
-        await writeFile(userConfig, `registry=${registry.href}\nignore-scripts=true\nmanage-package-manager-versions=false\n`)
-        const env = childEnvironment({
-          HOME: directory, USERPROFILE: directory, NPM_CONFIG_USERCONFIG: userConfig,
-          NPM_CONFIG_GLOBALCONFIG: path.join(directory, 'empty.npmrc'),
-          COREPACK_ENABLE_PROJECT_SPEC: '0',
-        })
-        await runCommand([interpreter, pnpm, 'install', '--prod', '--frozen-lockfile', '--ignore-scripts',
-          '--config.manage-package-manager-versions=false', `--registry=${registry.href}`, '--store-dir', path.join(this.home, 'pnpm-store')],
-        { cwd: projectRoot, env, signal })
-      } else {
-        validatePython(project, frozen)
-        const uv = await this.toolchain.uv(signal)
-        const env = childEnvironment({ HOME: directory, USERPROFILE: directory, UV_CACHE_DIR: path.join(this.home, 'uv-cache'), UV_NO_PROGRESS: '1' })
-        await runCommand([uv, '--no-config', 'sync', '--locked', '--no-default-groups', '--no-install-project', '--no-build',
-          '--no-python-downloads', '--python', interpreter], { cwd: projectRoot, env, signal })
+      const install = async source => {
+        const mirror = source === 'mirror'
+        const selected = source ? registryUrl(registries[source]) : registry
+        const contents = language === 'node' ? nodeLock(project, frozen, selected, !!plan) : pythonLock(project, frozen, mirror)
+        await writeFile(path.join(projectRoot, lockfile), contents)
+        if (language === 'node') {
+          const userConfig = path.join(directory, 'registry.npmrc')
+          await writeFile(userConfig, `registry=${selected.href}\nignore-scripts=true\nmanage-package-manager-versions=false\n`)
+          const env = childEnvironment({
+            HOME: directory, USERPROFILE: directory, NPM_CONFIG_USERCONFIG: userConfig, CI: 'true',
+            NPM_CONFIG_GLOBALCONFIG: path.join(directory, 'empty.npmrc'), COREPACK_ENABLE_PROJECT_SPEC: '0',
+          })
+          await runCommand([interpreter, manager, 'install', '--prod', '--frozen-lockfile', '--ignore-scripts',
+            '--config.manage-package-manager-versions=false', '--fetch-retries=0', `--fetch-timeout=${networkTimeout}`,
+            `--registry=${selected.href}`, '--store-dir', path.join(this.home, 'pnpm-store')],
+          { cwd: projectRoot, env, signal })
+        } else {
+          const env = childEnvironment({ HOME: directory, USERPROFILE: directory, UV_CACHE_DIR: path.join(this.home, 'uv-cache'),
+            UV_HTTP_TIMEOUT: String(networkTimeout / 1000), UV_HTTP_RETRIES: '0', UV_NO_PROGRESS: '1',
+            ...(mirror ? { UV_DEFAULT_INDEX: mirrors.pypi + '/simple' } : {}) })
+          await runCommand([manager, '--no-config', 'sync', '--locked', '--no-default-groups', '--no-install-project', '--no-build',
+            '--no-python-downloads', '--python', interpreter], { cwd: projectRoot, env, signal })
+        }
       }
+      const manager = await this.toolchain[language === 'node' ? 'pnpm' : 'uv'](signal, plan)
+      if (plan) await plan.run(resource, signal, install)
+      else await install()
       await cp(canonical, projectRoot, { recursive: true, force: false, filter(source) {
         const relative = path.relative(canonical, source)
         return relative !== config && relative !== lockfile

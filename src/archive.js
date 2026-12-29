@@ -63,7 +63,15 @@ export async function extractTar(buffer, directory, root) {
  * @param {(progress: object) => void} [progress] Archive download and integrity stages.
  * @returns {Promise<Buffer>} Verified package archive.
  */
-export async function registryArchive(name, version, registry, signal, progress) {
+export async function registryArchive(name, version, registry, signal, progress, plan, resource = 'skills', expected) {
+  // Pin the first valid digest even if the transfer switches mirrors mid-archive.
+  // 传输中途切换镜像时也沿用第一次有效的摘要。
+  const pin = { integrity: expected }
+  const read = source => readArchive(name, version, source, signal, progress, pin)
+  return plan ? plan.run(resource, signal, key => read(new URL(registries[key]))) : read(registry ?? new URL(registries.npm))
+}
+
+async function readArchive(name, version, registry, signal, progress, pin) {
   const metadataUrl = new URL(`${encodeURIComponent(name)}/${encodeURIComponent(version)}`, registry)
   const metadata = parseJson((await download(metadataUrl, 4 * 1024 * 1024, signal)).toString('utf8'), metadataUrl.pathname)
   if (metadata.name !== name || metadata.version !== version || typeof metadata.dist?.tarball !== 'string' ||
@@ -71,6 +79,8 @@ export async function registryArchive(name, version, registry, signal, progress)
     throw new SkillError('invalid_source', 'Registry must publish an exact version with SHA-512 integrity.')
   }
   const url = new URL(metadata.dist.tarball)
+  pin.integrity ??= metadata.dist.integrity
+  if (pin.integrity !== metadata.dist.integrity) throw new SkillError('integrity_mismatch', 'Package integrity differs between sources.')
   if (url.origin !== registry.origin || !url.pathname.startsWith(registry.pathname) || url.username || url.password) {
     throw new SkillError('invalid_source', 'Registry tarball leaves the configured registry.')
   }

@@ -123,14 +123,15 @@ export class ManagedSkills extends SkillStore {
 
   // Only an explicit check may look up a release. Install pins the displayed version and integrity.
   // 仅用户点击检查时查询官方源，安装固定到已展示的版本和摘要。
-  async checkRelease(id, signal, version = 'latest', requestedName) {
+  async checkRelease(id, signal, version = 'latest', requestedName, plan) {
     const entry = catalog.get(id)
     check(entry?.targets.includes(target), 'Unknown official skill or unsupported platform.')
     check(version === 'latest' || isPackageIdentity(id, version), 'Use an exact official skill version.')
     const name = requestedName ?? packageName(entry)
     check(officialNames(entry).includes(name), 'Unsupported official package name.')
-    const url = new URL(encodeURIComponent(name) + '/' + encodeURIComponent(version), this.registry)
-    const metadata = parseJson((await download(url, 1024 * 1024, signal)).toString(), 'npm release')
+    const read = base => download(new URL(encodeURIComponent(name) + '/' + encodeURIComponent(version), base), 1024 * 1024, signal)
+    const bytes = plan ? await plan.run('skills', signal, key => read(registries[key])) : await read(this.registry)
+    const metadata = parseJson(bytes.toString(), 'npm release')
     const release = offer(entry, {
       name: metadata.name, version: metadata.version, integrity: metadata.dist?.integrity, vulcanSkills: metadata.vulcanSkills,
     })
@@ -151,7 +152,7 @@ export class ManagedSkills extends SkillStore {
     // Version 0.1.0 accepted a bare AbortSignal in place of install options.
     // 兼容 0.1.0 直接传入 AbortSignal 的调用方式。
     const { signal, onProgress } = options instanceof AbortSignal ? { signal: options } : options ?? {}
-    return { entry, signal, report: installReporter(requestedName ?? packageName(entry), signal, onProgress) }
+    return { entry, signal, plan: options?.plan, report: installReporter(requestedName ?? packageName(entry), signal, onProgress) }
   }
 
   /** @param {OfficialInstallOptions} [options] */
@@ -160,7 +161,7 @@ export class ManagedSkills extends SkillStore {
     const { entry, signal } = operation
     check(!(await this.state()).skills[id], 'Already installed. Check for updates instead.')
     const pin = await this.available(entry)
-    if (!pin) await this.checkRelease(id, signal)
+    if (!pin) await this.checkRelease(id, signal, 'latest', undefined, operation.plan)
     return this.#installRelease(operation, (await this.available(entry)).version)
   }
 
@@ -169,14 +170,14 @@ export class ManagedSkills extends SkillStore {
     return this.#installRelease(this.#beginOfficial(id, options), version, supplied)
   }
 
-  async #installRelease({ entry, signal, report }, version, supplied) {
+  async #installRelease({ entry, signal, report, plan }, version, supplied) {
     const { id } = entry
     const release = await this.available(entry)
     check(release && release.version === version, 'Refresh the official skill list before installation.')
     signal?.throwIfAborted()
     if (supplied == null && release.file) report?.({ phase: 'copy' })
     const archive = supplied ?? (release.file ? await readFile(release.file, { signal }) :
-      await registryArchive(release.name, version, this.registry, signal, report))
+      await registryArchive(release.name, version, this.registry, signal, report, plan, 'skills', release.integrity))
     if (supplied != null || release.file) report?.({ phase: 'verify' })
     check(archive.length <= MAX_PACKAGE_BYTES && hash(archive) === release.integrity, 'Official archive integrity mismatch.')
     await mkdir(this.home, { recursive: true })
@@ -249,7 +250,7 @@ export class ManagedSkills extends SkillStore {
         // An exact locator must not replace the release shown to other callers.
         // 精确版本的手工安装不改写其他调用方看到的更新版本。
         const exact = this.forRegistry(this.source)
-        await exact.checkRelease(entry.id, signal, version, name)
+        await exact.checkRelease(entry.id, signal, version, name, operation.plan)
         return exact.#installRelease(operation, version)
       }
     }

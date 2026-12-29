@@ -34,7 +34,7 @@ function declarations(input) {
  * @param {(error: unknown) => void} [onObserverError] Reports a broken subscription without interrupting installation.
  * @returns The state source and controls for this one Host lifetime.
  */
-export function createSystemSkillStartup(store, input = [], onObserverError) {
+export function createSystemSkillStartup(store, input = [], onObserverError, downloads) {
   const configured = declarations(input)
   const lifetime = new AbortController()
   const signal = lifetime.signal
@@ -88,7 +88,10 @@ export function createSystemSkillStartup(store, input = [], onObserverError) {
         let installed = await current(skill)
         if (installed === undefined) {
           try {
-            installed = await store.install(skill.source, undefined, {
+            const plan = skill.source.startsWith('npm:') ? await downloads?.(await store.state()) : undefined
+            const selected = plan ? store.forRegistry(plan.preferred('skills')) : store
+            installed = await selected.install(skill.source, plan ? selected.registry.href : undefined, {
+              plan,
               expected: skill,
               signal,
               onProgress({ packageName, ...progress }) { publish(index, { status: 'installing', packageName, ...progress }) },

@@ -51,6 +51,16 @@ await store.installOfficial(id, version, options)
 
 `download` 事件返回已下载的归档字节数 `receivedBytes` 和总大小 `totalBytes`。总大小未知或响应编码使长度不可比较时，`totalBytes` 为 `null`，此时只显示已下载量。`publish` 表示开始写入，收到安装回执后再标记完成。取消未完成的下载不会注册技能。
 
+宿主可从 `vulcanskills/core` 引入 `downloadSettings`、`downloadPlan` 与 `measureSources`。每次操作新建一个 `plan` 并传入安装选项。给 `SkillRuntime` 的 `downloads(state)` 和 `createSystemSkillStartup` 的第四个参数提供同一个工厂，即可让运行时、系统技能和手动安装遵循相同偏好。
+
+```js
+const settings = downloadSettings({ preset: 'host', overrides: { python: 'mirror' }, automatic: true })
+const plan = downloadPlan(settings, 'npm', onProgress)
+await store.install(source, registry, { signal, onProgress, plan })
+```
+
+`preset` 支持 `host`、`npm`、`mirror`。第二个参数为宿主解析出的公共源 `npm` 或 `mirror`。可单独覆盖 `skills`、`node`、`pnpm`、`npm`、`uv`、`python` 和 `pypi`。网络中断或超时允许同一资源在本次操作中切换一次，`switch` 事件提供 `resource`、`from` 和 `to`。取消与摘要校验失败不会换源。仅在用户请求测速时调用 `measureSources(signal)`，返回各类资源首批数据耗时（毫秒）或 `null`。
+
 ## 接入兼容的 DSH profile
 
 已启用 OpenVulcan 内置 VulcanSkills 的 profile 无需再安装独立运行器，避免重复注册工具。单独接入时可以直接安装 npm 包。

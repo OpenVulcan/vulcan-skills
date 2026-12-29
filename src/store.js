@@ -52,7 +52,7 @@ export class SkillStore {
    * @param {{signal?: AbortSignal, onProgress?: (event: object) => void, expected?: {id: string, version: string}}} [options] Lifecycle and optional pinned identity.
    * @returns {Promise<object>} The committed installed package record.
    */
-  async install(source, registryOverride, { signal, onProgress, expected } = {}) {
+  async install(source, registryOverride, { signal, onProgress, expected, plan } = {}) {
     const spec = NPM_SPEC.exec(source)
     const packageName = spec?.[1] ?? path.basename(source)
     const report = installReporter(packageName, signal, onProgress)
@@ -65,11 +65,11 @@ export class SkillStore {
           throw new SkillError('invalid_source', 'Use npm:<name>@<exact-version> to install from a registry.')
         }
         const registry = registryUrl(registryOverride ?? (await this.state()).registry)
-        const archive = await registryArchive(spec[1], spec[2], registry, signal, report)
+        const archive = await registryArchive(spec[1], spec[2], registry, signal, report, plan)
         signal?.throwIfAborted()
         report?.({ phase: 'extract' })
         await extractTar(archive, stage, 'package')
-        installedFrom = { kind: 'npm', name: spec[1], registry: registry.href, version: spec[2] }
+        installedFrom = { kind: 'npm', name: spec[1], registry: plan ? registries[plan.preferred('skills')] : registry.href, version: spec[2] }
       } else {
         const file = await realpath(source)
         const info = await stat(file)

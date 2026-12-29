@@ -16,7 +16,8 @@ const RUNNERS = {
 // Route approved calls to exact immutable package generations and worker partitions.
 // 将已授权调用分发到精确的不可变包代次与 Worker 分区。
 export class SkillRuntime {
-  constructor(store, { environments = new Environments(store.home), pool = new WorkerPool() } = {}) {
+  constructor(store, { environments = new Environments(store.home), pool = new WorkerPool(), downloads } = {}) {
+    this.downloads = downloads
     this.store = store
     this.environments = environments
     this.pool = pool
@@ -40,7 +41,7 @@ export class SkillRuntime {
     if (!binding.input.validate(args)) throw new SkillError('invalid_arguments', JSON.stringify(binding.input.validate.errors))
     const workspace = await realpath(options.cwd ?? process.cwd())
     const language = binding.tool.runtime
-    const environment = await this.environments.resolve(pkg, language, state.registry, signal)
+    const environment = await this.environments.resolve(pkg, language, state.registry, signal, await this.downloads?.(state))
     const key = createHash('sha256').update(JSON.stringify([
       record.digest, language, environment.interpreter, environment.root, workspace, options.partition ?? 'local-user',
     ])).digest('hex')

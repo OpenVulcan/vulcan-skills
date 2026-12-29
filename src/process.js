@@ -60,7 +60,15 @@ export async function runCommand(argv, { cwd, env, signal = AbortSignal.timeout(
   try {
     const outcome = await child.done
     signal.throwIfAborted()
-    if (outcome.code !== 0) throw new SkillError('process_failed', `${path.basename(argv[0])} exited with ${outcome.code ?? outcome.signal}: ${stderr.trim().slice(-3000)}`)
+    if (outcome.code !== 0) {
+      // pnpm prints the Node timeout on stdout, uv reports it on stderr.
+      // pnpm 的 Node 超时写到标准输出，uv 则写到标准错误。
+      const diagnostic = stderr + '\n' + stdout
+      const network = !/\b(?:ERR_PNPM_TARBALL_INTEGRITY|integrity mismatch|hash mismatch)\b/i.test(diagnostic) && (
+        /\b(?:ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ERR_SOCKET_TIMEOUT|UND_ERR_CONNECT_TIMEOUT|EIDLETIMEOUT|ERESPONSETIMEOUT|ERR_PNPM_FETCH_(?:408|502|503|504))\b/.test(diagnostic) ||
+        /\b(?:operation timed out|request timed out|connection timed out|aborted due to timeout|network timeout at|dns error|connect error)\b/i.test(diagnostic))
+      throw new SkillError(network ? 'network_unavailable' : 'process_failed', `${path.basename(argv[0])} exited with ${outcome.code ?? outcome.signal}: ${stderr.trim().slice(-3000)}`)
+    }
     return stdout.trim()
   } finally {
     signal.removeEventListener('abort', stop)

@@ -9,6 +9,7 @@ import { parseDocument } from 'yaml'
 export const registries = Object.freeze({ npm: 'https://registry.npmjs.org/', mirror: 'https://registry.npmmirror.com/' })
 export const MAX_PACKAGE_BYTES = 192 * 1024 * 1024
 export const MAX_PACKAGE_ENTRIES = 20_000
+export const networkTimeout = 15_000
 
 // Supply structured errors shared by the CLI and the host adapter.
 // 为命令行和宿主适配器提供统一的结构化错误。
@@ -74,10 +75,28 @@ export function installReporter(packageName, signal, onProgress) {
  * @returns {Promise<Buffer>} Complete decoded response body.
  */
 export async function download(url, limit, signal, progress, cdn) {
-  // Keep the default deadline when the caller also owns a cancellation signal.
-  // 调用方提供取消信号时仍保留默认下载期限。
+  // Reset the idle deadline on each chunk, independently of the overall budget.
+  // 每个分块重置空闲超时，总时限仍然独立生效。
+  const idle = new AbortController()
+  const timer = setTimeout(() => idle.abort(), networkTimeout)
   const deadline = AbortSignal.timeout(180_000)
-  const timeout = signal === undefined ? deadline : AbortSignal.any([deadline, signal])
+  const timeout = AbortSignal.any([idle.signal, deadline, ...(signal ? [signal] : [])])
+  try {
+    return await readDownload(url, limit, timeout, bytes => {
+      timer.refresh()
+      progress?.(bytes)
+    }, cdn)
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (idle.signal.aborted || deadline.aborted || [408, 502, 503, 504].includes(error.status) ||
+      /^(?:EAI_AGAIN|ENOTFOUND|ENETUNREACH|EHOSTUNREACH|ECONNRESET|ECONNREFUSED|ETIMEDOUT|UND_ERR_(?:SOCKET|CONNECT_TIMEOUT|HEADERS_TIMEOUT|BODY_TIMEOUT))$/.test(error.cause?.code ?? error.code)) {
+      throw new SkillError('network_unavailable', 'Download stalled or unavailable at ' + url.origin, { cause: error })
+    }
+    throw error
+  } finally { clearTimeout(timer) }
+}
+
+async function readDownload(url, limit, timeout, progress, cdn) {
   let response = await fetch(url, { redirect: cdn ? 'manual' : 'error', signal: timeout })
   if (cdn && [301, 302, 303, 307, 308].includes(response.status)) {
     await response.body?.cancel()

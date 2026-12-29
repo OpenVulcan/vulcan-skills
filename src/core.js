@@ -1,5 +1,6 @@
 export { SkillStore, toolMode } from './store.js'
 export { SkillRuntime } from './runtime.js'
+export { downloadSettings, downloadPlan, measureSources } from './downloads.js'
 export { registries, SkillError, treeDigest } from './support.js'
 export { createSystemSkillStartup } from './startup.js'
 export { ManagedSkills } from './native-store.js'
