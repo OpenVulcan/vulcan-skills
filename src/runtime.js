@@ -46,21 +46,25 @@ export class SkillRuntime {
     const environment = hosted
       ? await resolveHostEnvironment(pkg, language, options.resolveHostRuntime, signal)
       : await this.environments.resolve(pkg, language, state.registry, signal, await this.downloads?.(state))
-    // A host action may be scoped to this call. Never retain its output on a pooled worker.
-    // 宿主操作只属于本次调用，不能将结果缓存到复用的工作进程中。
-    const host = hosted && options.hostContext
-      ? await options.hostContext({ record, tool: binding.tool, args, signal }) : undefined
+    const admit = async () => {
+      const current = this.store.find(await this.store.state(), id)
+      signal.throwIfAborted()
+      if (!current.enabled || current.digest !== record.digest || toolMode(current, binding.tool) !== toolMode(record, binding.tool)) {
+        throw new SkillError('skill_changed', 'The tool changed while waiting for execution.')
+      }
+    }
+    // Host callbacks may already convert files. Check before that side effect and again at worker dispatch.
+    // 宿主回调本身就可能转换文件，执行前和分派工作进程时都要重新校验。
+    let host
+    if (hosted && options.hostContext) {
+      await admit()
+      host = await options.hostContext({ record, tool: binding.tool, args, signal })
+    }
     const key = createHash('sha256').update(JSON.stringify([
       record.digest, language, environment.interpreter, environment.root, environment.revision, workspace, options.partition ?? 'local-user',
     ])).digest('hex')
     const launch = options.spawnProcess ?? spawnLocal
     const runnerArgs = language === 'python' ? ['-I', '-X', 'utf8', '-B', '-u'] : []
-    const admit = async () => {
-      const current = this.store.find(await this.store.state(), id)
-      if (!current.enabled || current.digest !== record.digest || toolMode(current, binding.tool) !== toolMode(record, binding.tool)) {
-        throw new SkillError('skill_changed', 'The tool changed while waiting for a worker.')
-      }
-    }
     const value = await this.pool.run(key, () => launch([environment.interpreter, ...runnerArgs, RUNNERS[language]], {
       cwd: workspace, env: childEnvironment({ PYTHONIOENCODING: 'utf-8' }), signal,
     }), {

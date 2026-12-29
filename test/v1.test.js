@@ -230,6 +230,35 @@ test('host execution checks packages before dispatch and isolates per-call conte
   await assert.rejects(action({ resolveHostRuntime: forbidden }), { code: 'skill_disabled' })
 })
 
+test('host actions are admitted again after asynchronous environment resolution', async t => {
+  let runtime
+  const { source, manifest, store } = await fixture(t, () => runtime?.close())
+  manifest.protocol = '>=1.1.0 <2.0.0'
+  manifest.runtimes.node = { dependencies: 'host', host: 'fixture' }
+  const install = async () => {
+    await writeFile(path.join(source, 'vulcan-skill.json'), JSON.stringify(manifest))
+    return store.install(source)
+  }
+  const { id } = await install()
+  runtime = new SkillRuntime(store)
+  const ready = { host: 'fixture', interpreter: process.execPath }
+  const changed = { code: 'skill_changed' }
+  const call = (change, hostContext = () => assert.fail('Stale host action ran')) =>
+    runtime.call(id, 'echo', { text: 'input' }, {
+      resolveHostRuntime: async () => { await change(); return ready },
+      hostContext,
+      spawnProcess: () => assert.fail('Stale worker started'),
+    })
+  await assert.rejects(call(() => store.setEnabled(id, false)), changed)
+  await store.setEnabled(id, true)
+  await assert.rejects(call(() => store.setMode(id, 'echo', 'implicit')), changed)
+  await store.setMode(id, 'echo', 'default')
+  await assert.rejects(call(() => { manifest.version = '1.0.1'; return install() }), changed)
+  // A change during the host call must still prevent worker dispatch.
+  // 宿主操作期间发生的变更仍需阻止后续工作进程执行。
+  await assert.rejects(call(() => {}, () => store.setEnabled(id, false)), changed)
+})
+
 test('host requirements are opt-in to script protocol 1.1 and cannot declare an executable', async t => {
   const { source, manifest, store } = await fixture(t)
   const save = async (node, protocol) => {
