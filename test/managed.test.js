@@ -65,6 +65,23 @@ test('catalog revisions reflect same-count action switches and omit schemas from
   assert(two.content.includes('tool_one') && !two.content.includes('tool_two'))
 })
 
+test('interleaved implicit actions are grouped without exposing schemas or grouping direct tools', () => {
+  const record = { id: 'demo.office', digest: 'local', description: 'Office' }
+  const ids = ['pdf_read', 'docx_add', 'pdf_write', 'pdf_direct', 'inspect']
+  const tools = new Map(ids.map(id => [id, { name: 'tool_' + id }]))
+  const pkg = { root: '/demo', guide: '# Work', tools }
+  const hidden = new Map(ids.filter(id => id !== 'pdf_direct').map(id => [id, {
+    description: 'Action', parameters: { properties: { privateField: {} } },
+  }]))
+  const guide = makeGuide('vs-demo-office', record, pkg, hidden, true)
+  const lines = guide.content.split('\n')
+  const index = id => lines.findIndex(line => line.includes('`' + id + '`'))
+  assert(index('pdf_read') >= 0 && index('pdf_write') === index('pdf_read') + 1)
+  assert(index('docx_add') >= 0 && index('inspect') >= 0)
+  assert(index('tool_pdf_direct') >= 0 && index('pdf_direct') === -1)
+  assert(!guide.content.includes('privateField'))
+})
+
 test('an exact npm guide package is verified before publication, with no runtime tools required', async t => {
   const home = await temporary(t)
   const store = new SkillStore(path.join(home, 'skills'))

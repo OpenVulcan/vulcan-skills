@@ -6,7 +6,7 @@ import { nativeResources } from './native-resources.js'
 import Ajv from 'ajv/dist/2020.js'
 import semver from 'semver'
 import { extractTar, registryArchive } from './archive.js'
-import { isPackageIdentity } from './manifest.js'
+import { isPackageIdentity, loadPackage } from './manifest.js'
 import { NPM_SPEC, SkillStore, toolMode } from './store.js'
 import { download, installReporter, registries, MAX_PACKAGE_BYTES, packageFile, parseJson, treeDigest } from './support.js'
 import entries from './official.json' with { type: 'json' }
@@ -29,7 +29,18 @@ function offer(entry, value) {
   return { name: value.name, version: value.version, integrity: value.integrity, vulcanSkills: value.vulcanSkills }
 }
 
-async function loadNative(root, entry, version, { legacy = false, release } = {}) {
+async function loadOfficial(root, entry, version, { legacy = false, release } = {}) {
+  if (entry.host) {
+    const metadata = parseJson(await readFile(await packageFile(root, 'package.json'), 'utf8'), 'host package')
+    const { manifest, guide, tools } = await loadPackage(root)
+    const protocol = checkCompatibility(metadata.vulcanSkills, entry)
+    check(metadata.name === entry.package && metadata.version === version && manifest.version === version &&
+      manifest.id === entry.id && manifest.name === entry.name && manifest.protocol === protocol &&
+      (!release || release.vulcanSkills.protocol === protocol), 'Host skill metadata mismatch.')
+    check(guide && tools.size && Object.values(manifest.runtimes).every(runtime =>
+      runtime.dependencies === 'host' && runtime.host === entry.host), 'Expected host-only skill tools.')
+    return { root, manifest, guide, tools }
+  }
   const manifest = parseJson(await readFile(await packageFile(root, 'vulcan-skill.json'), 'utf8'), 'native manifest')
   // Only an already installed platform-specific generation can use the old layout.
   // 旧布局只用于读取已安装的分平台代次，不接受新安装。
@@ -114,7 +125,7 @@ export class ManagedSkills extends SkillStore {
       }
       const version = release?.version
       return {
-        id: entry.id, name: entry.name, target, supported, version, offline: !!release?.file, error,
+        id: entry.id, name: entry.name, host: entry.host, target, supported, version, offline: !!release?.file, error,
         legacy: this.bundles.includes(entry.legacy) ? entry.legacy : undefined,
         installed: installed?.version, update: !!(version && installed && semver.gt(version, installed.version)),
       }
@@ -186,8 +197,8 @@ export class ManagedSkills extends SkillStore {
       report?.({ phase: 'extract' })
       await extractTar(archive, stage, 'package')
       report?.({ phase: 'validate' })
-      const pkg = await loadNative(await realpath(stage), { ...entry, package: release.name }, version, { release })
-      if (process.platform !== 'win32') await chmod(pkg.executable, 0o755)
+      const pkg = await loadOfficial(await realpath(stage), { ...entry, package: release.name }, version, { release })
+      if (pkg.executable && process.platform !== 'win32') await chmod(pkg.executable, 0o755)
       const digest = await treeDigest(stage)
       const root = this.generation(id, version)
       return await this.mutate(async state => {
@@ -309,16 +320,16 @@ export class ManagedSkills extends SkillStore {
     const legacy = !!entry?.legacyPackage && record.source.name === entry.legacyPackage + '-' + target
       && record.protocol === legacyProtocol
     check(entry?.targets.includes(target) && record.source.target === target
-      && (legacy || officialNames(entry).includes(record.source.name)), 'Unsupported installed native package.')
+      && (legacy || officialNames(entry).includes(record.source.name)), 'Unsupported installed official package.')
     check(!this.bundles.includes(entry.legacy), 'Remove the legacy DSH plugin and restart first.')
     const root = await realpath(this.generation(record.id, record.version))
     // Always recheck disk bytes. Only reuse the compiled schemas of that exact generation.
     // 每次核对落盘内容，只复用同一代次已编译的参数校验器。
-    check(await treeDigest(root) === record.digest, 'Native package contents changed.')
+    check(await treeDigest(root) === record.digest, 'Official package contents changed.')
     const cache = this.validated.get(record.id)
     const pkg = cache?.digest === record.digest && cache.pkg.root === root && cache.name === record.source.name
-      ? cache.pkg : await loadNative(root, { ...entry, package: record.source.name }, record.version, { legacy })
-    check(record.protocol === pkg.manifest.protocol, 'Installed native protocol changed.')
+      ? cache.pkg : await loadOfficial(root, { ...entry, package: record.source.name }, record.version, { legacy })
+    check(record.protocol === pkg.manifest.protocol, 'Installed official protocol changed.')
     this.validated.set(record.id, { digest: record.digest, pkg, name: record.source.name })
     return pkg
   }
@@ -328,7 +339,7 @@ export class ManagedSkills extends SkillStore {
     const pkg = await this.open(current)
     const actual = pkg.tools.get(binding.tool.id)
     check(current.source.kind === 'official' && current.enabled && current.digest === record.digest
-      && actual?.name === binding.name && toolMode(current, actual.tool) === mode, 'Native tool registration changed.')
+      && actual?.tool.runtime === 'native' && actual.name === binding.name && toolMode(current, actual.tool) === mode, 'Native tool registration changed.')
     check(actual.input.validate(args), 'Invalid native tool arguments.')
     return invoke(pkg)
   }

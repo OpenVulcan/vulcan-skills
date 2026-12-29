@@ -67,9 +67,18 @@ export function makeGuide(name, record, pkg, hidden, modelInvocable, previous) {
   const description = modelInvocable ? '[' + locator.slice(0, 8) + ' · ' + prefix + '] ' + record.description : record.description
   const lines = [pkg.guide.trim()]
   if (hidden.size) {
-    lines.push('For implicit actions use ' + dispatcherName + ' with skill "' + name +
-      '", action and operation "describe" for its parameters, then "call" with arguments. Use operation "list" alone to refresh.')
-    lines.push([...hidden].map(([id, tool]) => '- `' + id + '`: ' + tool.description).join('\n'))
+    lines.push('Use ' + dispatcherName + ' with skill "' + name +
+      '". For unknown parameters use operation "describe" once with actions (an array of needed IDs), a single action, or group (prefix before the first underscore). Reuse known schemas. Run one action at a time with operation "call", action and arguments. Use "list" alone only to refresh.')
+    const groups = new Map()
+    for (const [id, tool] of hidden) {
+      const prefix = id.includes('_') ? id.split('_', 1)[0] : ''
+      if (!groups.has(prefix)) groups.set(prefix, [])
+      groups.get(prefix).push('- `' + id + '`: ' + tool.description)
+    }
+    for (const [prefix, items] of groups) {
+      const heading = prefix && items.length > 1 ? '### ' + prefix + '\n' : ''
+      lines.push(heading + items.join('\n'))
+    }
   }
   const direct = [...pkg.tools].filter(([id]) => !hidden.has(id)).map(([, binding]) => '`' + binding.name + '`')
   if (direct.length) lines.push('Direct tools: ' + direct.join(', '))

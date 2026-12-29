@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { realpath } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { resolveHostEnvironment } from './host-runtime.js'
 import { Environments } from './dependencies.js'
 import { childEnvironment, spawnLocal } from './process.js'
 import { toolMode } from './store.js'
@@ -41,9 +42,16 @@ export class SkillRuntime {
     if (!binding.input.validate(args)) throw new SkillError('invalid_arguments', JSON.stringify(binding.input.validate.errors))
     const workspace = await realpath(options.cwd ?? process.cwd())
     const language = binding.tool.runtime
-    const environment = await this.environments.resolve(pkg, language, state.registry, signal, await this.downloads?.(state))
+    const hosted = pkg.manifest.runtimes[language].dependencies === 'host'
+    const environment = hosted
+      ? await resolveHostEnvironment(pkg, language, options.resolveHostRuntime, signal)
+      : await this.environments.resolve(pkg, language, state.registry, signal, await this.downloads?.(state))
+    // A host action may be scoped to this call. Never retain its output on a pooled worker.
+    // 宿主操作只属于本次调用，不能将结果缓存到复用的工作进程中。
+    const host = hosted && options.hostContext
+      ? await options.hostContext({ record, tool: binding.tool, args, signal }) : undefined
     const key = createHash('sha256').update(JSON.stringify([
-      record.digest, language, environment.interpreter, environment.root, workspace, options.partition ?? 'local-user',
+      record.digest, language, environment.interpreter, environment.root, environment.revision, workspace, options.partition ?? 'local-user',
     ])).digest('hex')
     const launch = options.spawnProcess ?? spawnLocal
     const runnerArgs = language === 'python' ? ['-I', '-X', 'utf8', '-B', '-u'] : []
@@ -58,7 +66,7 @@ export class SkillRuntime {
     }), {
       entry: path.join(environment.root, binding.tool.entry), export: binding.tool.export,
       moduleRoot: path.join(environment.root, language), args,
-      context: { workspace, skillId: id, toolId, packageRoot: pkg.root },
+      context: { workspace, skillId: id, toolId, packageRoot: pkg.root, host },
     }, signal, admit)
     if (binding.output && !binding.output.validate(value)) throw new SkillError('invalid_result', JSON.stringify(binding.output.validate.errors))
     return value

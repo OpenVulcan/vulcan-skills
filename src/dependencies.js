@@ -110,6 +110,7 @@ export class Environments {
   // 准备一种语言的环境并返回解释器和包代码目录。
   async resolve(pkg, language, registryValue, signal, plan) {
     const declaration = pkg.manifest.runtimes[language]
+    if (declaration.dependencies === 'host') throw new SkillError('host_runtime_required', 'Host dependencies are provided in the calling session.')
     const interpreter = await this.toolchain[language](signal, plan)
     if (declaration.dependencies === 'none') return { interpreter, root: pkg.root }
     const resource = language === 'node' ? 'npm' : 'pypi'

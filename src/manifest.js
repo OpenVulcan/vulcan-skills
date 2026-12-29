@@ -3,12 +3,14 @@ import Ajv2020 from 'ajv/dist/2020.js'
 import semver from 'semver'
 import { createHash } from 'node:crypto'
 import { packageFile, parseJson, SkillError } from './support.js'
-import schema from '../schemas/1.0.0/vulcan-skill.schema.json' with { type: 'json' }
+import legacySchema from '../schemas/1.0.0/vulcan-skill.schema.json' with { type: 'json' }
+import schema from '../schemas/1.1.0/vulcan-skill.schema.json' with { type: 'json' }
 
-const schemaValidator = new Ajv2020({ strict: true, allErrors: true }).compile(schema)
+const ajv = new Ajv2020({ strict: true, allErrors: true })
+const hostProtocol = '1.1.0'
+const validators = new Map([[hostProtocol, ajv.compile(schema)], ['1.0.0', ajv.compile(legacySchema)]])
 const packageId = new RegExp(schema.properties.id.pattern, 'u')
 const packageVersion = new RegExp(schema.properties.version.pattern, 'u')
-export const PROTOCOL_VERSION = '1.0.0'
 
 /**
  * Test an exact system package identity against the package protocol's schema.
@@ -31,21 +33,23 @@ export function publicToolName(skillId, toolId) {
 
 // Check protocol admission before reading tool entries or preparing dependencies.
 // 在读取工具入口或准备依赖之前检查协议兼容性。
-function checkProtocol(manifest) {
-  if (manifest === null || typeof manifest !== 'object' || Array.isArray(manifest) ||
-    typeof manifest.id !== 'string' || semver.valid(manifest.version) === null || typeof manifest.protocol !== 'string') {
-    throw new SkillError('invalid_manifest', 'The manifest must declare id, version and a package protocol range.')
-  }
-  let compatible = false
-  for (const range of manifest.protocol.split(' || ')) {
+export function checkProtocol(protocol, hosted = false) {
+  if (typeof protocol !== 'string') throw new SkillError('invalid_manifest', 'Expected a package protocol range.')
+  const ranges = protocol.split(' || ')
+  for (const range of ranges) {
     const endpoints = /^>=(\d+\.\d+\.\d+) <(\d+\.\d+\.\d+)$/.exec(range)
     if (!endpoints || endpoints[0] !== range || !semver.valid(endpoints[1]) || !semver.valid(endpoints[2]) ||
       !semver.lt(endpoints[1], endpoints[2]) || semver.gt(endpoints[2], `${semver.major(endpoints[1]) + 1}.0.0`)) {
       throw new SkillError('invalid_manifest', 'Protocol ranges must be bounded intervals within one major version.')
     }
-    if (semver.satisfies(PROTOCOL_VERSION, range)) compatible = true
+    if (hosted && semver.lt(endpoints[1], hostProtocol)) {
+      throw new SkillError('invalid_manifest', 'Host runtimes require package protocol ' + hostProtocol + ' or later.')
+    }
   }
-  if (!compatible) throw new SkillError('protocol_unsupported', `This host implements protocol ${PROTOCOL_VERSION}; the package requires ${manifest.protocol}.`)
+  for (const version of validators.keys()) {
+    if (ranges.some(range => semver.satisfies(version, range))) return version
+  }
+  throw new SkillError('protocol_unsupported', 'Unsupported package protocol: ' + protocol)
 }
 
 // Read, compile and validate one tool schema independently of all other tools.
@@ -64,7 +68,12 @@ async function loadSchema(root, relative, input) {
 // 解析不可变技能包并在注册前校验全部声明文件。
 export async function loadPackage(root) {
   const manifest = parseJson(await readFile(await packageFile(root, 'vulcan-skill.json'), 'utf8'), 'vulcan-skill.json')
-  checkProtocol(manifest)
+  if (!manifest || !isPackageIdentity(manifest.id, manifest.version)) {
+    throw new SkillError('invalid_manifest', 'Expected a package id and version.')
+  }
+  const hosted = Object.values(manifest.runtimes ?? {}).some(runtime => runtime?.dependencies === 'host')
+  const protocol = checkProtocol(manifest.protocol, hosted)
+  const schemaValidator = validators.get(protocol)
   if (!schemaValidator(manifest)) {
     throw new SkillError('invalid_manifest', schemaValidator.errors.map(item => `${item.instancePath || '/'} ${item.message}`).join('; '))
   }
@@ -82,10 +91,15 @@ export async function loadPackage(root) {
   }
   for (const [language, declaration] of Object.entries(manifest.runtimes ?? {})) {
     if (!languages.has(language)) throw new SkillError('invalid_manifest', `Runtime ${language} has no tools.`)
+    if (declaration.dependencies === 'host') {
+      for (const [name, range] of Object.entries(declaration.packages ?? {})) {
+        if (!range.trim() || !semver.validRange(range)) throw new SkillError('invalid_manifest', 'Invalid host package range: ' + name)
+      }
+    }
     if (declaration.dependencies === 'locked') {
       const filenames = language === 'node' ? ['node/package.json', 'node/pnpm-lock.yaml'] : ['python/pyproject.toml', 'python/uv.lock']
       for (const file of filenames) await packageFile(root, file)
     }
   }
-  return { manifest, guide, tools }
+  return { manifest, guide, tools, protocol }
 }

@@ -38,6 +38,7 @@ export async function catalogSnapshot(store, { define, occupied, guides = new Ma
     for (const { binding, mode } of modes) {
       const { id, runtime: language, description } = binding.tool
       row.tools.push({ id, name: binding.name, description, runtime: language,
+        host: pkg.manifest.runtimes?.[language]?.host,
         mode: Object.hasOwn(record.modes, id) ? record.modes[id] : 'default', effective: mode })
       if (!enabled) continue
       const tool = define(record, binding, mode)

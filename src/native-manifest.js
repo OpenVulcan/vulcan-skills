@@ -1,6 +1,6 @@
 import semver from 'semver'
 import runtimePackage from '../package.json' with { type: 'json' }
-import { isPackageIdentity } from './manifest.js'
+import { checkProtocol, isPackageIdentity } from './manifest.js'
 import { SkillError } from './support.js'
 import { guideModes } from './skill-guides.js'
 import { target } from './platform.mjs'
@@ -49,6 +49,14 @@ export function compatibilityHeader(manifest) {
 }
 
 export function checkCompatibility(meta, entry, runtime = host, system = target) {
+  if (entry.host) {
+    fields(meta, ['format', 'id', 'host', 'protocol'], 'host package')
+    requireValue(meta.format === 'openvulcan.script' && meta.id === entry.id && meta.host === entry.host,
+      'Wrong host package identity.')
+    checkProtocol(meta.protocol, true)
+    if (!entry.targets.includes(system)) throw new SkillError('unsupported_platform', 'Skill is unavailable for ' + system + '.')
+    return meta.protocol
+  }
   requireValue(meta?.format === 'openvulcan.native' && meta.id === entry.id, 'Wrong native package identity.')
   if (!runtime.readers.includes(meta.manifestVersion)) throw new SkillError('unsupported_manifest',
     'Unsupported native manifest ' + meta.manifestVersion + '. Host reads ' + runtime.readers.join(', ') + '.')

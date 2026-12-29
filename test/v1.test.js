@@ -197,3 +197,54 @@ test('workers validate input and reuse the same process for the same workspace',
   await store.setEnabled(manifest.id, false)
   await assert.rejects(runtime.call(manifest.id, 'echo', { text: 'off' }, { cwd: root }), { code: 'skill_disabled' })
 })
+
+test('host execution checks packages before dispatch and isolates per-call context without downloads', async t => {
+  let runtime
+  const { source, manifest, store } = await fixture(t, () => runtime?.close())
+  manifest.protocol = '>=1.1.0 <2.0.0'
+  manifest.runtimes.node = { dependencies: 'host', host: 'fixture', packages: { sample: '^2.0.0' } }
+  await writeFile(path.join(source, 'vulcan-skill.json'), JSON.stringify(manifest))
+  await writeFile(path.join(source, 'node/dist/echo.mjs'),
+    'let calls = 0; export function run(args, context) { return { text: context.host?.text ?? args.text, calls: ++calls } }')
+  const { id, protocol } = await store.install(source)
+  assert.equal(protocol, '1.1.0')
+  const forbidden = () => assert.fail('A hosted action must not prepare a managed environment.')
+  runtime = new SkillRuntime(store, { downloads: forbidden, environments: { resolve: forbidden } })
+  const action = opts => runtime.call(id, 'echo', { text: 'input' }, opts)
+  const unavailable = { code: 'host_runtime_unavailable' }
+  await assert.rejects(action({}), unavailable)
+  const ready = { host: 'fixture', interpreter: process.execPath, packages: { sample: '2.1.0' } }
+  for (const changes of [{ host: 'wrong' }, { interpreter: 'node' }, { packages: {} }, { packages: { sample: '1.9.0' } }]) {
+    await assert.rejects(action({ resolveHostRuntime: () => ({ ...ready, ...changes }), hostContext: forbidden }), unavailable)
+  }
+  const resolveHostRuntime = ({ language, host }) => {
+    assert.equal(language, 'node')
+    assert.equal(host, 'fixture')
+    return ready
+  }
+  const hostContext = ({ tool }) => ({ text: tool.id })
+  assert.deepEqual(await action({ resolveHostRuntime, hostContext }), { text: 'echo', calls: 1 })
+  assert.deepEqual(await action({ resolveHostRuntime }), { text: 'input', calls: 2 })
+  assert.deepEqual(await action({ resolveHostRuntime: () => ({ ...ready, revision: 'new' }) }), { text: 'input', calls: 1 })
+  await store.setEnabled(id, false)
+  await assert.rejects(action({ resolveHostRuntime: forbidden }), { code: 'skill_disabled' })
+})
+
+test('host requirements are opt-in to script protocol 1.1 and cannot declare an executable', async t => {
+  const { source, manifest, store } = await fixture(t)
+  const save = async (node, protocol) => {
+    manifest.runtimes.node = node
+    manifest.protocol = protocol
+    await writeFile(path.join(source, 'vulcan-skill.json'), JSON.stringify(manifest))
+    return store.install(source)
+  }
+  const base = { dependencies: 'host', host: 'fixture' }
+  const current = '>=1.1.0 <2.0.0'
+  for (const decl of [{ ...base, interpreter: process.execPath }, { dependencies: 'host' },
+    { ...base, packages: { bad: 'invalid' } }, { ...base, dependencies: 'none' }]) {
+    await assert.rejects(save(decl, current), { code: 'invalid_manifest' })
+  }
+  await assert.rejects(save(base, '>=1.0.0 <2.0.0'), { code: 'invalid_manifest' })
+  await assert.rejects(save(base, '>=1.2.0 <2.0.0'), { code: 'protocol_unsupported' })
+  assert.equal((await save({ dependencies: 'none' }, '>=1.0.0 <1.1.0')).protocol, '1.0.0')
+})

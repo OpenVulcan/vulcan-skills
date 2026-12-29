@@ -2,7 +2,7 @@ import { cp, mkdir, mkdtemp, readFile, realpath, rename, rm, stat } from 'node:f
 import path from 'node:path'
 import semver from 'semver'
 import { extractTar, registryArchive } from './archive.js'
-import { loadPackage, PROTOCOL_VERSION } from './manifest.js'
+import { loadPackage } from './manifest.js'
 import { atomicJson, defaultHome, installReporter, MAX_PACKAGE_BYTES, parseJson, registries, registryUrl, SkillError, treeDigest, withLock } from './support.js'
 
 export const NPM_SPEC = /^npm:((?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*)@([^@]+)$/
@@ -89,7 +89,7 @@ export class SkillStore {
       signal?.throwIfAborted()
       report?.({ phase: 'validate' })
       const root = await realpath(stage)
-      const { manifest } = await loadPackage(root)
+      const { manifest, protocol } = await loadPackage(root)
       if (spec && manifest.version !== spec[2]) throw new SkillError('version_mismatch', 'npm version and VulcanSkills version must agree.')
       if (expected !== undefined && (manifest.id !== expected.id || manifest.version !== expected.version)) {
         throw new SkillError('package_identity_mismatch', 'Installed content does not match the configured system skill ID and version.')
@@ -122,7 +122,7 @@ export class SkillStore {
         }
         const record = {
           id: manifest.id, version: manifest.version, name: manifest.name, description: manifest.description,
-          protocol: PROTOCOL_VERSION, digest, source: installedFrom, enabled: previous?.enabled ?? true, modes,
+          protocol, digest, source: installedFrom, enabled: previous?.enabled ?? true, modes,
         }
         state.skills[record.id] = record
         return record

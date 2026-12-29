@@ -10,5 +10,13 @@
     "prefix": "vulcan_codekit_",
     "legacy": "@openvulcan/dsh-codekit",
     "targets": ["windows-x64", "windows-arm64", "macos-arm64", "macos-x64", "linux-arm64", "linux-x64"]
+  },
+  {
+    "id": "openvulcan.work",
+    "name": "Vulcan Work",
+    "guideName": "vulcan-work",
+    "package": "vulcanskills-work",
+    "host": "dsh",
+    "targets": ["windows-x64", "windows-arm64", "macos-arm64", "macos-x64", "linux-arm64", "linux-x64"]
   }
 ]
