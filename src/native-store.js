@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { chmod, mkdir, mkdtemp, readFile, realpath, rename, rm, stat } from 'node:fs/promises'
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { checkCompatibility, requireProtocol, validateManifest, validateTools } from './native-manifest.js'
 import { nativeResources } from './native-resources.js'
@@ -201,7 +201,7 @@ export class ManagedSkills extends SkillStore {
       if (pkg.executable && process.platform !== 'win32') await chmod(pkg.executable, 0o755)
       const digest = await treeDigest(stage)
       const root = this.generation(id, version)
-      return await this.mutate(async state => {
+      return await this.mutate(async (state, publish) => {
         const old = state.skills[id]
         if (old?.source.kind === 'official' && old.version === version && old.source.integrity) {
           // Alias archives have different hashes. Keep the validated generation for the same version.
@@ -220,7 +220,7 @@ export class ManagedSkills extends SkillStore {
           check(await treeDigest(root) === digest, 'Installed generation differs from this package.')
         } catch (error) {
           if (error.code !== 'ENOENT') throw error
-          await rename(stage, root)
+          await publish(stage, root, old?.version === version)
         }
         const modes = {}
         for (const key of pkg.tools.keys()) {
@@ -292,9 +292,9 @@ export class ManagedSkills extends SkillStore {
   }
 
   async mutate(change, signal) {
-    return super.mutate(async state => {
+    return super.mutate(async (state, publish) => {
       const previous = new Map(Object.entries(state.skills))
-      const value = await change(state)
+      const value = await change(state, publish)
       for (const [id, record] of Object.entries(state.skills)) {
         const old = previous.get(id)
         if (record === old || record.source.kind === 'official') continue
@@ -335,10 +335,15 @@ export class ManagedSkills extends SkillStore {
   }
 
   async nativeCall(record, binding, mode, args, invoke) {
+    const selected = this.find(await this.state(), record.id)
+    const pkg = await this.open(selected)
+    // Verifying a generation can outlive a mode change, removal or upgrade.
+    // 核验整个目录期间可能发生模式切换、卸载或升级，分派前重读状态。
     const current = this.find(await this.state(), record.id)
-    const pkg = await this.open(current)
     const actual = pkg.tools.get(binding.tool.id)
     check(current.source.kind === 'official' && current.enabled && current.digest === record.digest
+      && current.digest === selected.digest && current.version === selected.version
+      && current.source.name === selected.source.name && current.protocol === selected.protocol
       && actual?.tool.runtime === 'native' && actual.name === binding.name && toolMode(current, actual.tool) === mode, 'Native tool registration changed.')
     check(actual.input.validate(args), 'Invalid native tool arguments.')
     return invoke(pkg)

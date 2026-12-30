@@ -39,6 +39,9 @@ export function downloadPlan(settings, host, notify) {
   }
   return {
     preferred,
+    // Temporary failover does not change the package's configured origin.
+    // 本次切源不改变技能归属的逻辑来源。
+    origin: key => overrides[key] ?? base,
     progress: notify,
     async run(resource, signal, task) {
       const source = preferred(resource)

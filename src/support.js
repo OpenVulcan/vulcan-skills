@@ -176,8 +176,9 @@ export async function atomicJson(file, value) {
   try {
     await writeFile(temporary, `${JSON.stringify(value, null, 2)}\n`, { flag: 'wx' })
     await rename(temporary, file)
-  } finally {
+  } catch (error) {
     await rm(temporary, { force: true })
+    throw error
   }
 }
 

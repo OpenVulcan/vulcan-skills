@@ -279,6 +279,31 @@ test('native execution rechecks selection, arguments, tool mode and extracted by
   await assert.rejects(call({}, 'implicit'))
 })
 
+test('native dispatch checks the persisted registration after opening the generation', async t => {
+  for (const operation of ['disable', 'mode', 'remove', 'upgrade']) await t.test(operation, async t => {
+    const { store, pack, archive } = await nativeFixture(t)
+    await pack('1.0.0')
+    const record = await store.install(archive)
+    const binding = (await store.open(record)).tools.get('repo_map')
+    const editor = store.forRegistry('npm')
+    const open = store.open.bind(store)
+    t.mock.method(store, 'open', async selected => {
+      if (operation === 'disable') await editor.setEnabled(record.id, false)
+      if (operation === 'mode') await editor.setMode(record.id, 'repo_map', 'implicit')
+      if (operation === 'remove') await editor.uninstall(record.id)
+      if (operation === 'upgrade') {
+        await pack('1.0.1')
+        await editor.installOfficial(record.id, '1.0.1')
+      }
+      return open(selected)
+    })
+    let called = false
+    await assert.rejects(store.nativeCall(record, binding, 'explicit', {}, () => { called = true }),
+      e => e.code === 'skill_not_found' || /registration changed/.test(e.message))
+    assert.equal(called, false)
+  })
+})
+
 test('scoped CodeKit stays readable, deduplicates aliases and switches only on upgrade', async t => {
   const { store, pack, pin } = await nativeFixture(t)
   const { id, compatibilityPackage: name } = codekit

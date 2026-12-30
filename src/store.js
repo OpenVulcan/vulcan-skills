@@ -69,7 +69,7 @@ export class SkillStore {
         signal?.throwIfAborted()
         report?.({ phase: 'extract' })
         await extractTar(archive, stage, 'package')
-        installedFrom = { kind: 'npm', name: spec[1], registry: plan ? registries[plan.preferred('skills')] : registry.href, version: spec[2] }
+        installedFrom = { kind: 'npm', name: spec[1], registry: plan ? registries[plan.origin('skills')] : registry.href, version: spec[2] }
       } else {
         const file = await realpath(source)
         const info = await stat(file)
@@ -95,15 +95,21 @@ export class SkillStore {
         throw new SkillError('package_identity_mismatch', 'Installed content does not match the configured system skill ID and version.')
       }
       const digest = await treeDigest(root)
-      return await this.mutate(async state => {
+      return await this.mutate(async (state, publish) => {
         signal?.throwIfAborted()
         report?.({ phase: 'publish' })
         signal?.throwIfAborted()
         // Project only records owned by the persisted catalog.
         // 只读取持久化目录实际拥有的记录。
         const previous = Object.hasOwn(state.skills, manifest.id) ? state.skills[manifest.id] : undefined
+        // Old automatic installs may have recorded the fallback mirror. Only
+        // rebind a known mirror pair after verifying the identical release.
+        // 旧记录可能写入了备用镜像，仅在同版同内容时校正已知镜像对。
+        const rebind = plan && previous?.version === manifest.version && previous.digest === digest &&
+          Object.values(registries).includes(previous.source.registry) && Object.values(registries).includes(installedFrom.registry)
         if (previous?.source.kind === 'npm' &&
-          (installedFrom.kind !== 'npm' || previous.source.name !== installedFrom.name || previous.source.registry !== installedFrom.registry)) {
+          (installedFrom.kind !== 'npm' || previous.source.name !== installedFrom.name ||
+            (previous.source.registry !== installedFrom.registry && !rebind))) {
           throw new SkillError('source_mismatch', 'The installed skill is bound to a different npm source.')
         }
         if (previous && semver.lt(manifest.version, previous.version)) throw new SkillError('version_mismatch', 'Installed skills cannot be downgraded by install.')
@@ -113,7 +119,7 @@ export class SkillStore {
           if (await treeDigest(generation) !== digest) throw new SkillError('version_conflict', 'This package version was already published with different contents.')
         } catch (error) {
           if (error.code !== 'ENOENT') throw error
-          await rename(stage, generation)
+          await publish(stage, generation, previous?.version === manifest.version)
         }
         const modes = {}
         for (const tool of manifest.tools ?? []) {
@@ -186,9 +192,23 @@ export class SkillStore {
   async mutate(change, signal) {
     return withLock(this.home, async () => {
       const state = await this.state()
-      const result = await change(state)
-      await atomicJson(this.stateFile, state)
-      return result
+      let undo
+      const publish = async (stage, destination, referenced) => {
+        signal?.throwIfAborted()
+        await rename(stage, destination)
+        if (!referenced) undo = () => rename(destination, stage)
+      }
+      try {
+        const result = await change(state, publish)
+        signal?.throwIfAborted()
+        await atomicJson(this.stateFile, state)
+        return result
+      } catch (error) {
+        // Undo our new generation under the same lock, never an existing or leased one.
+        // 同一把锁内仅撤回本次新增的目录，已存在或仍被引用的代次不动。
+        if (undo) await undo()
+        throw error
+      }
     }, signal)
   }
 }

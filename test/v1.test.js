@@ -7,6 +7,7 @@ import path from 'node:path'
 import test from 'node:test'
 import { gzipSync } from 'node:zlib'
 import { c as pack } from 'tar'
+import { downloadPlan } from '../src/downloads.js'
 import { SkillRuntime } from '../src/runtime.js'
 import { createSystemSkillStartup } from '../src/startup.js'
 import { SkillStore, toolMode } from '../src/store.js'
@@ -55,6 +56,47 @@ test('management keeps invocation settings and rejects off-protocol or rewritten
   await writeFile(path.join(source, 'vulcan-skill.json'), JSON.stringify({ ...manifest, protocol: '>=2.0.0 <3.0.0' }))
   await assert.rejects(store.install(source), { code: 'protocol_unsupported' })
   await store.uninstall(manifest.id)
+  assert.deepEqual((await store.state()).skills, {})
+})
+
+test('failover keeps the configured registry and permits recovery of identical legacy installs', async t => {
+  const { source, root, store } = await fixture(t)
+  const archive = path.join(root, 'sample.tgz')
+  await pack({ cwd: root, file: archive, gzip: true }, [path.basename(source)])
+  const bytes = await readFile(archive)
+  const integrity = 'sha512-' + createHash('sha512').update(bytes).digest('base64')
+  let offline = true
+  t.mock.method(globalThis, 'fetch', async url => {
+    if (offline && url.hostname === 'registry.npmjs.org') return new Response(null, { status: 503 })
+    return url.pathname.endsWith('.tgz') ? new Response(bytes) : Response.json({
+      name: '@test/echo', version: '1.0.0', dist: { integrity, tarball: url.origin + '/echo.tgz' },
+    })
+  })
+  const install = () => store.install('npm:@test/echo@1.0.0', undefined, { plan: downloadPlan(undefined, 'npm') })
+  const item = await install()
+  assert.equal(item.source.registry, 'https://registry.npmjs.org/')
+  offline = false
+  assert.equal((await install()).digest, item.digest)
+  await store.mutate(state => { state.skills[item.id].source.registry = 'https://registry.npmmirror.com/' })
+  assert.deepEqual((await install()).source, item.source)
+  await store.mutate(state => { state.skills[item.id].source.registry = 'https://custom.invalid/' })
+  await assert.rejects(install(), { code: 'source_mismatch' })
+})
+
+test('a cancelled commit removes only a newly staged generation', async t => {
+  const { store, root } = await fixture(t)
+  const dest = path.join(root, 'published')
+  for (const referenced of [false, true]) {
+    const stage = path.join(root, 'stage-' + referenced)
+    await mkdir(stage)
+    const controller = new AbortController()
+    await assert.rejects(store.mutate(async (_, publish) => {
+      await publish(stage, dest, referenced)
+      controller.abort()
+    }, controller.signal), { name: 'AbortError' })
+    if (referenced) await rm(dest, { recursive: true })
+    else await rm(stage, { recursive: true })
+  }
   assert.deepEqual((await store.state()).skills, {})
 })
 
